@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getSettings, updateSetting } from '../../adminApi';
+import { getAdminServices, getDeposits, getOrders, getSettings, getUsers, updateSetting } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
 import {
   CUSTOM_BLOCK_TYPES, DEFAULT_CUSTOMIZATION, FUNCTIONAL_BLOCKS, PAGE_IDS, PAGE_LABELS,
@@ -23,6 +23,24 @@ type Selection =
   | { kind: 'tab'; id: string }
   | { kind: 'social'; id: string }
   | null;
+
+interface PreviewData {
+  live: boolean; name: string; username: string; tgId: string; photoUrl: string;
+  balance: number; inviteCode: string;
+  orders: { id: string; name: string; status: string; charge: string; date: string }[];
+  deposits: { amount: string; method: string; status: string; date: string }[];
+  category: string; service: string;
+}
+const SAMPLE_PREVIEW: PreviewData = {
+  live: false, name: 'Paxyo', username: 'Paxyo', tgId: '779060335', photoUrl: '',
+  balance: 973.63, inviteCode: 'REF7BA874335',
+  orders: [
+    { id: '#79640041', name: '#6766 TikTok Video Views ×100', status: 'Cancelled', charge: '', date: '' },
+    { id: '#77132347', name: '#5060 TikTok Likes ×100', status: 'Processing', charge: '', date: '' },
+  ],
+  deposits: [{ amount: '500.00 ETB', method: 'Chapa', status: 'Completed', date: 'Today' }],
+  category: 'Select a category', service: 'Select a service',
+};
 
 const SOCIAL_ICONS = ['top', 'youtube', 'tiktok', 'telegram', 'facebook', 'instagram', 'twitter', 'other'];
 const TAB_ICONS = ['grid', 'clock', 'card', 'menu', 'star', 'wallet', 'gift', 'user'];
@@ -114,6 +132,7 @@ export function CustomizationPage() {
   const [mismatch, setMismatch] = useState<string | null>(null);
   const [restoredDraft, setRestoredDraft] = useState(false);
   const [appliedTemplate, setAppliedTemplate] = useState('');
+  const [preview, setPreview] = useState<PreviewData>(SAMPLE_PREVIEW);
   const liveRef = useRef<Draft | null>(null);
   const dragRef = useRef<{ page: PageId; id: string } | null>(null);
   const lastPush = useRef<{ key: string; at: number }>({ key: '', at: 0 });
@@ -127,6 +146,49 @@ export function CustomizationPage() {
         primary: normalizeHex(s.brand_primary_color, DEFAULT_BRAND_PRIMARY),
         secondary: normalizeHex(s.brand_secondary_color, DEFAULT_BRAND_SECONDARY),
       };
+      // Simulation mirrors the customer app as the admin's own bot user.
+      // Telegram identity selects exactly that user; other customers' rows
+      // are filtered out, and missing fields keep clearly-labelled samples.
+      try {
+        const tgUser = (window as any).Telegram?.WebApp?.initDataUnsafe?.user;
+        const tgId = tgUser?.id ? String(tgUser.id) : '';
+        const [usersRes, ordersRes, depositsRes, servicesRes] = await Promise.allSettled([
+          tgId ? getUsers(1, tgId) : Promise.reject(new Error('no telegram user')),
+          tgId ? getOrders(1, tgId) : Promise.reject(new Error('no telegram user')),
+          tgId ? getDeposits(1, tgId) : Promise.reject(new Error('no telegram user')),
+          getAdminServices(),
+        ]);
+        const own = usersRes.status === 'fulfilled'
+          ? usersRes.value.users.find(u => String(u.tg_id) === tgId) : undefined;
+        const ownOrders = ordersRes.status === 'fulfilled'
+          ? ordersRes.value.orders.filter(o => String(o.user_id) === tgId).slice(0, 4) : [];
+        const ownDeposits = depositsRes.status === 'fulfilled'
+          ? depositsRes.value.deposits.filter(d => String(d.user_id) === tgId).slice(0, 4) : [];
+        const services = servicesRes.status === 'fulfilled' ? servicesRes.value : [];
+        if (tgId || services.length) {
+          setPreview({
+            live: !!own,
+            name: own?.first_name || tgUser?.first_name || SAMPLE_PREVIEW.name,
+            username: own?.username || tgUser?.username || SAMPLE_PREVIEW.username,
+            tgId: tgId || SAMPLE_PREVIEW.tgId,
+            photoUrl: own?.photo_url || tgUser?.photo_url || '',
+            balance: own ? Number(own.balance) : SAMPLE_PREVIEW.balance,
+            inviteCode: (own as any)?.referral_code || (own as any)?.invite_code || SAMPLE_PREVIEW.inviteCode,
+            orders: ownOrders.length ? ownOrders.map(o => ({
+              id: `#${o.provider_order_id || o.id}`,
+              name: `#${o.service_id} ${o.target_link || 'Service'} ×${o.quantity}`,
+              status: o.status, charge: o.charge != null ? `${Number(o.charge).toFixed(2)} ETB` : '',
+              date: o.created_at ? new Date(o.created_at).toLocaleDateString() : '',
+            })) : SAMPLE_PREVIEW.orders,
+            deposits: ownDeposits.length ? ownDeposits.map(d => ({
+              amount: `${Number(d.amount).toFixed(2)} ETB`, method: 'Chapa',
+              status: d.status, date: d.created_at ? new Date(d.created_at).toLocaleDateString() : '',
+            })) : SAMPLE_PREVIEW.deposits,
+            category: services[0]?.category || SAMPLE_PREVIEW.category,
+            service: services[0] ? `#${services[0].id} ${services[0].name}` : SAMPLE_PREVIEW.service,
+          });
+        }
+      } catch { /* sample preview remains */ }
       setMismatch(serverResellerMismatch(s.reseller_id));
       liveRef.current = initial;
       setLive(initial);
@@ -476,7 +538,7 @@ export function CustomizationPage() {
             ))}
           </div>
           <PhoneSimulation
-            draft={draft} page={page} showHidden={showHidden} selection={selection}
+            draft={draft} preview={preview} page={page} showHidden={showHidden} selection={selection}
             missingFunctional={missingFunctional}
             onSelectBlock={id => setSelection({ kind: 'block', page, id })}
             onSelectTab={id => { setPage(id as PageId); setSelection({ kind: 'tab', id }); }}
@@ -518,8 +580,9 @@ export function CustomizationPage() {
             }}
           />
           <p className="cz-hint" style={{ textAlign: 'center' }}>
-            Edit directly inside the phone: tap any block, tab or social button, type on its
-            text, drag the ⠿ handle to move, drag corner handles to resize. Publish saves for this reseller.
+{preview.live
+              ? `Live preview as ${preview.name} — your own bot account data. Edit directly inside the phone, Publish saves for this reseller.`
+              : 'Sample preview (your bot account data loads inside Telegram). Edit directly inside the phone, Publish saves for this reseller.'}
           </p>
         </section>
 
@@ -1169,9 +1232,9 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
 }
 
 // ─── Phone simulation ───────────────────────────────────────────
-function PhoneSimulation({ draft, page, showHidden, selection, missingFunctional,
+function PhoneSimulation({ draft, preview, page, showHidden, selection, missingFunctional,
   onSelectBlock, onSelectTab, onSelectSocial, onClearSelection, onDragStart, onDragOver, onDragEnd, ...actions }: {
-  draft: Draft; page: PageId; showHidden: boolean; selection: Selection;
+  draft: Draft; preview: PreviewData; page: PageId; showHidden: boolean; selection: Selection;
   missingFunctional: { type: string; label: string }[];
   onSelectBlock: (id: string) => void; onSelectTab: (id: string) => void; onSelectSocial: (id: string) => void; onClearSelection: () => void;
   onDragStart: (id: string) => void; onDragOver: (id: string) => void; onDragEnd: () => void;
@@ -1280,7 +1343,7 @@ function PhoneSimulation({ draft, page, showHidden, selection, missingFunctional
                 </>
               )}
               {!b.visible && <div className="cz-block__ghostlabel">hidden · {b.label}</div>}
-              <BlockMock block={b} draft={draft} selection={selection}
+              <BlockMock block={b} draft={draft} preview={preview} selection={selection}
                 onSelectSocial={onSelectSocial} actions={actions} />
             </div>
             );
@@ -1375,8 +1438,8 @@ function Row({ icon, title, sub, right, onTitle, onSub }: {
   );
 }
 
-function BlockMock({ block: b, draft, selection, onSelectSocial, actions }: {
-  block: LayoutBlock; draft: Draft; selection: Selection;
+function BlockMock({ block: b, draft, preview, selection, onSelectSocial, actions }: {
+  block: LayoutBlock; draft: Draft; preview: PreviewData; selection: Selection;
   onSelectSocial: (id: string) => void; actions: InlineActions;
 }) {
   const patch = (fn: (x: LayoutBlock) => void, key?: string) => actions.patchBlock(b.id, fn, key);
@@ -1390,10 +1453,12 @@ function BlockMock({ block: b, draft, selection, onSelectSocial, actions }: {
     case 'header':
       return (
         <div className="cz-mock-header">
-          <span className="cz-mock-avatar" style={{ borderColor: primary }}>{RESELLER_INITIAL}</span>
+          {preview.photoUrl
+            ? <img className="cz-mock-avatar" style={{ borderColor: primary, objectFit: 'cover' }} src={preview.photoUrl} alt="" />
+            : <span className="cz-mock-avatar" style={{ borderColor: primary }}>{(preview.name || RESELLER_INITIAL).slice(0, 1)}</span>}
           <span className="cz-mock-header__info">
-            <b>{RESELLER_NAME}</b>
-            <small>973.63 ETB</small>
+            <b>{preview.name} <span style={{ color: primary }}>✓</span></b>
+            <small>{preview.balance.toFixed(2)} ETB</small>
           </span>
           {c.profileButton.visible && (
             <span className="cz-mock-profile-btn" style={{ borderColor: primary, color: primary }}
@@ -1452,11 +1517,11 @@ function BlockMock({ block: b, draft, selection, onSelectSocial, actions }: {
         </div>
       );
     case 'category':
-      return <Field label={b.label} value="Select a category  ▾" onLabel={editLabel} />;
+      return <Field label={b.label} value={`${preview.category}  ▾`} onLabel={editLabel} />;
     case 'service':
       return (
         <div style={{ display: 'grid', gap: 8 }}>
-          <Field label={b.label} value="Select a service  ▾" onLabel={editLabel} />
+          <Field label={b.label} value={`${preview.service}  ▾`} onLabel={editLabel} />
           <small style={{ opacity: .65, textAlign: 'left' }}>Min 100 · Max 100,000 · Start: 0-1 hour</small>
         </div>
       );
@@ -1500,16 +1565,13 @@ function BlockMock({ block: b, draft, selection, onSelectSocial, actions }: {
     case 'orders':
       return (
         <div style={{ display: 'grid', gap: 10, textAlign: 'left' }}>
-          {[
-            { id: '#1042', name: 'Instagram Followers ×1000', status: 'Completed', charge: '440.00 ETB', color: '#22c55e' },
-            { id: '#1041', name: 'TikTok Views ×5000', status: 'In progress', charge: '120.00 ETB', color: secondary },
-          ].map(o => (
+          {preview.orders.map(o => ({ ...o, color: /complete/i.test(o.status) ? '#22c55e' : /cancel/i.test(o.status) ? '#ef4444' : secondary })).map(o => (
             <div key={o.id} style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,.045)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                 <b>{o.id}</b><span style={{ color: o.color, fontWeight: 700, fontSize: '.85em' }}>{o.status}</span>
               </div>
               <div style={{ opacity: .85, marginTop: 2 }}>{o.name}</div>
-              <small style={{ opacity: .6 }}>Charge <b style={{ color: 'var(--blk-accent)' }}>{o.charge}</b> · Today</small>
+              <small style={{ opacity: .65 }}>{o.charge && <>Charge <b style={{ color: 'var(--blk-accent)' }}>{o.charge}</b> · </>}{o.date}</small>
             </div>
           ))}
         </div>
@@ -1518,7 +1580,7 @@ function BlockMock({ block: b, draft, selection, onSelectSocial, actions }: {
       return (
         <div style={{ textAlign: b.align }}>
           <small style={{ opacity: .7, letterSpacing: '.06em' }}><EditableText value={b.label} onCommit={editLabel} /></small>
-          <div style={{ fontSize: '1.55em', fontWeight: 900, color: b.colors.accent || primary }}>973.63 ETB</div>
+          <div style={{ fontSize: '1.55em', fontWeight: 900, color: b.colors.accent || primary }}>{preview.balance.toFixed(2)} ETB</div>
           <small style={{ opacity: .65 }}>Available for orders</small>
         </div>
       );
@@ -1566,16 +1628,17 @@ function BlockMock({ block: b, draft, selection, onSelectSocial, actions }: {
       return (
         <div style={{ display: 'grid', gap: 8, textAlign: 'left' }}>
           <b><EditableText value={b.label} onCommit={editLabel} /></b>
-          <Row icon="▭" title="500.00 ETB · Chapa" sub="Today" right="Completed" />
-          <Row icon="▭" title="250.00 ETB · Telebirr" sub="Yesterday" right="Completed" />
+          {preview.deposits.map((d, i) => (
+            <Row key={i} icon="▭" title={`${d.amount} · ${d.method}`} sub={d.date} right={d.status} />
+          ))}
         </div>
       );
     case 'userId':
-      return <Row icon="👤" title={b.label} sub="779060335" right="Copy" onTitle={editLabel} />;
+      return <Row icon="👤" title={b.label} sub={`#${preview.tgId}`} right="Copy" onTitle={editLabel} />;
     case 'invite':
       return (
         <Row icon="🎁" title={c.invite.label || b.label}
-          sub={b.text || c.invite.rewardText || 'Earn commission from friends you invite'}
+          sub={b.text || c.invite.rewardText || `Your code: ${preview.inviteCode} · Share with friends`}
           onTitle={v => actions.apply(d => { d.c.invite.label = v.slice(0, 40) || d.c.invite.label; })}
           onSub={v => actions.apply(d => { d.c.invite.rewardText = v.slice(0, 200); })} />
       );
