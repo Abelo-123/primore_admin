@@ -185,7 +185,7 @@ export function CustomizationPage() {
               status: d.status, date: d.created_at ? new Date(d.created_at).toLocaleDateString() : '',
             })) : SAMPLE_PREVIEW.deposits,
             category: services[0]?.category || SAMPLE_PREVIEW.category,
-            service: services[0] ? `#${services[0].id} ${services[0].name}` : SAMPLE_PREVIEW.service,
+            service: services[0] ? `#${services[0].service} ${services[0].name}` : SAMPLE_PREVIEW.service,
           });
         }
       } catch { /* sample preview remains */ }
