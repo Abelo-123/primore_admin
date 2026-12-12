@@ -3,14 +3,14 @@ import { getAdminServices, getDeposits, getOrders, getSettings, getUsers, update
 import { useAdmin } from '../../AdminApp';
 import {
   CUSTOM_BLOCK_TYPES, DEFAULT_CUSTOMIZATION, FUNCTIONAL_BLOCKS, PAGE_IDS, PAGE_LABELS,
-  HEADER_ICONS, isCustomBlock, makeBlock, normalizeCustomization, variantFromCore,
-  type AppCustomization, type LayoutBlock, type PageId, type ThemeMode, type ThemePreference,
+  HEADER_ICONS, SHAPE_KINDS, isCustomBlock, makeBlock, normalizeCustomization, shapeCssVars, variantFromCore,
+  type AppCustomization, type LayoutBlock, type PageId, type ShapeKind, type ThemeMode, type ThemePreference,
 } from '../../customization';
 import {
   DEFAULT_BRAND_PRIMARY, DEFAULT_BRAND_SECONDARY, applyBrandTheme, ensureContrast, isLightColor, mutedOn, normalizeHex, readableTextOn,
 } from '../../brandTheme';
 import {
-  CUSTOMIZATION_TEMPLATES, applyCustomizationTemplate, type CustomizationTemplate,
+  CUSTOMIZATION_TEMPLATES, HISTORY_TEMPLATE_GALLERY, SHAPE_TEMPLATES, applyCustomizationTemplate, type CustomizationTemplate,
 } from '../../customizationTemplates';
 import { CUSTOMER_TABS, HeaderIcon, PLATFORM_ICONS, TAB_ICONS as CUSTOMER_TAB_ICONS } from '../../customerIcons';
 import '../../customerPreview.css';
@@ -166,11 +166,13 @@ export function CustomizationPage() {
   const [error, setError] = useState('');
   const [page, setPage] = useState<PageId>('order');
   const [selection, setSelection] = useState<Selection>(null);
-  const [showHidden, setShowHidden] = useState(true);
+  const [showHidden, setShowHidden] = useState(false);
   const [past, setPast] = useState<string[]>([]);
   const [future, setFuture] = useState<string[]>([]);
   const [mismatch, setMismatch] = useState<string | null>(null);
   const [restoredDraft, setRestoredDraft] = useState(false);
+  const [readyToPublish, setReadyToPublish] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'publish' | 'discard' | null>(null);
   const [appliedTemplate, setAppliedTemplate] = useState('');
   const [preview, setPreview] = useState<PreviewData>(SAMPLE_PREVIEW);
   const liveRef = useRef<Draft | null>(null);
@@ -291,6 +293,7 @@ export function CustomizationPage() {
   );
 
   const apply = useCallback((mutate: (d: Draft) => void, coalesceKey = '') => {
+    setReadyToPublish(false);
     setDraft(prev => {
       if (!prev) return prev;
       const next = structuredClone(prev);
@@ -310,12 +313,14 @@ export function CustomizationPage() {
 
   const undo = () => {
     if (!draft || !past.length) return;
+    setReadyToPublish(false);
     setFuture(f => [JSON.stringify(draft), ...f]);
     setDraft(JSON.parse(past[past.length - 1]));
     setPast(past.slice(0, -1));
   };
   const redo = () => {
     if (!draft || !future.length) return;
+    setReadyToPublish(false);
     setPast(p => [...p, JSON.stringify(draft)]);
     setDraft(JSON.parse(future[0]));
     setFuture(future.slice(1));
@@ -357,6 +362,7 @@ export function CustomizationPage() {
       if (from < 0 || to < 0) return;
       const [item] = list.splice(from, 1);
       list.splice(to, 0, item);
+      if (page === 'order') d.c.layout.orderCustomized = true;
     };
     if (recordHistory) apply(mutate);
     else setDraft(prev => { if (!prev) return prev; const n = structuredClone(prev); mutate(n); return n; });
@@ -367,7 +373,7 @@ export function CustomizationPage() {
       setError(`Backend reseller scope is "${mismatch}" but this admin build is "${RESELLER_ID}". `
         + 'Publish is blocked until VITE_RESELLER_ID and the backend RESELLER_ID match, '
         + 'so one reseller cannot publish into another reseller scope.');
-      return;
+      return false;
     }
     const urls = [
       ...c.socials.map(s => s.target),
@@ -375,10 +381,10 @@ export function CustomizationPage() {
       ...PAGE_IDS.flatMap(p => c.layout.pages[p].map(b => b.url)),
     ].filter(Boolean);
     if (urls.some(u => !/^https:\/\/[^\s<>"']+$/i.test(u))) {
-      setError('Links must start with https://'); return;
+      setError('Links must start with https://'); return false;
     }
     if (c.profileButton.action === 'url' && !c.profileButton.url) {
-      setError('Enter the custom profile button link, or choose another button action.'); return;
+      setError('Enter the custom profile button link, or choose another button action.'); return false;
     }
     const allColors = [
       draft.primary, draft.secondary,
@@ -390,7 +396,7 @@ export function CustomizationPage() {
       ]),
     ].filter(Boolean);
     if (allColors.some(v => !/^#[0-9a-f]{6}$/i.test(v))) {
-      setError('Colors must be hex colors like #ffd700, or empty to inherit.'); return;
+      setError('Colors must be hex colors like #ffd700, or empty to inherit.'); return false;
     }
     setError(''); setPublishing(true);
     const snapshot = structuredClone(draft);
@@ -405,18 +411,22 @@ export function CustomizationPage() {
       scopedLocalRemove(CUSTOMIZATION_DRAFT_KEY);
       setRestoredDraft(false);
       applyBrandTheme(snapshot.primary, snapshot.secondary);
-      showToast('success', `Customization published for ${RESELLER_NAME} (${RESELLER_ID})`);
+      setReadyToPublish(false);
+      showToast('success', `✓ Published for ${RESELLER_NAME} (${RESELLER_ID})`);
+      return true;
     } catch (err: any) {
       setError(err?.message || 'Publish failed. Unsaved changes are still in the builder.');
       showToast('error', 'Publish failed');
+      return false;
     } finally { setPublishing(false); }
   };
 
   const discard = () => {
     setDraft(structuredClone(live)); setPast([]); setFuture([]); setError('');
-    setRestoredDraft(false); setAppliedTemplate('');
+    setRestoredDraft(false); setAppliedTemplate(''); setReadyToPublish(false); setConfirmAction(null); setSelection(null);
     scopedLocalRemove(CUSTOMIZATION_DRAFT_KEY);
     applyBrandTheme(live.primary, live.secondary, false);
+    showToast('info', 'Draft discarded. Live customization restored.');
   };
   const resetDefaults = () => {
     setAppliedTemplate('');
@@ -449,6 +459,46 @@ export function CustomizationPage() {
     showToast('info', `${template.name} applied to the ${template.mode} theme draft. Publish to save both themes.`);
   };
 
+  // Changed-section summary for the sticky bar + confirm dialog.
+  const changedSections: string[] = [];
+  if (draft.defaultMode !== live.defaultMode) changedSections.push('Default theme mode');
+  for (const mode of ['dark', 'light'] as ThemeMode[]) {
+    const a = live.variants[mode]; const b = draft.variants[mode];
+    const label = mode === 'dark' ? 'Black' : 'Light';
+    if (a.primary !== b.primary || a.secondary !== b.secondary) changedSections.push(`${label} brand colors`);
+    const section = (name: string, x: unknown, y: unknown) => {
+      if (JSON.stringify(x) !== JSON.stringify(y)) changedSections.push(`${label} ${name}`);
+    };
+    section('layout blocks', a.c.layout.pages, b.c.layout.pages);
+    section('page styles', a.c.layout.pageStyles, b.c.layout.pageStyles);
+    section('social buttons', a.c.socials, b.c.socials);
+    section('bottom tabs', a.c.tabs, b.c.tabs);
+    section('NEWS ticker', a.c.news, b.c.news);
+    section('header / profile', [a.c.header, a.c.profileButton], [b.c.header, b.c.profileButton]);
+    section('invite + features', [a.c.invite, a.c.features], [b.c.invite, b.c.features]);
+    section('shapes', a.c.shapes, b.c.shapes);
+    section('History template', a.c.historyTemplate, b.c.historyTemplate);
+  }
+  const changeCount = changedSections.length;
+
+  // Done = finish editing this element, save the draft on this device,
+  // and show it is ready. Nothing goes live until Confirm Publish.
+  const done = () => {
+    setSelection(null);
+    if (unsaved) {
+      scopedLocalSet(CUSTOMIZATION_DRAFT_KEY, JSON.stringify({
+        resellerId: RESELLER_ID, draft, savedAt: new Date().toISOString(),
+      }));
+      setReadyToPublish(true);
+      showToast('success', 'Done — draft saved on this device. Ready to Publish.');
+    } else {
+      showToast('info', 'Done — no unsaved changes. This is already live.');
+    }
+  };
+  const confirmPublish = async () => {
+    if (await publish()) setConfirmAction(null);
+  };
+
   return (
     <div className="cz">
       {/* Toolbar */}
@@ -463,14 +513,14 @@ export function CustomizationPage() {
         </div>
         <div className="cz-toolbar__actions">
           <span className={`cz-badge ${unsaved ? 'cz-badge--unsaved' : 'cz-badge--live'}`}>
-            {unsaved ? '● Unsaved draft' : '✓ Live'}
+            {unsaved ? `● ${changeCount} unsaved change${changeCount === 1 ? '' : 's'}` : '✓ Live'}
           </span>
           <button type="button" className="btn btn--secondary btn--sm" disabled={!past.length} onClick={undo} title="Undo">↩ Undo</button>
           <button type="button" className="btn btn--secondary btn--sm" disabled={!future.length} onClick={redo} title="Redo">↪ Redo</button>
           <button type="button" className="btn btn--secondary btn--sm" onClick={resetDefaults}>Reset to default</button>
           <button type="button" className="btn btn--secondary btn--sm" disabled={!unsaved || publishing} onClick={discard}>Reset to live</button>
-          <button type="button" className="btn btn--primary" disabled={!unsaved || publishing} onClick={publish}>
-            {publishing ? 'Publishing…' : `Publish for ${RESELLER_NAME}`}
+          <button type="button" className="btn btn--primary" disabled={!unsaved || publishing} onClick={() => setConfirmAction('publish')}>
+            {publishing ? 'Publishing…' : `Confirm Publish for ${RESELLER_NAME}`}
           </button>
         </div>
       </div>
@@ -501,24 +551,24 @@ export function CustomizationPage() {
 
       <section className="cz-templates" aria-label="Dark and light themes">
         <div className="cz-templates__head">
-          <h3>Dark theme + Light theme</h3>
+          <h3>Black theme + Light theme</h3>
           <p>Pick a separate template and layout for each. Preview and edit both here.
-            Customers follow Telegram/device mode, or their own More theme toggle.</p>
+            Default Auto follows Telegram: black Telegram uses Black, white Telegram uses Light. Customers can override in More.</p>
         </div>
         <div className="cz-actions" role="tablist" aria-label="Editing theme">
           {(['dark', 'light'] as ThemeMode[]).map(mode => (
             <button key={mode} type="button" role="tab" aria-selected={draft.editingMode === mode}
               className={`btn btn--sm ${draft.editingMode === mode ? 'btn--primary' : 'btn--secondary'}`}
               onClick={() => switchMode(mode)}>
-              {mode === 'dark' ? '🌙 Dark theme' : '☀️ Light theme'}{draft.editingMode === mode ? ' · editing' : ''}
+              {mode === 'dark' ? '🌙 Black theme' : '☀️ Light theme'}{draft.editingMode === mode ? ' · editing' : ''}
             </button>
           ))}
           <label className="cz-field" style={{ minWidth: 220 }}>
             <span>Default for customers</span>
             <select className="form-input" value={draft.defaultMode}
               onChange={e => apply(d => { d.defaultMode = e.target.value as ThemePreference; })}>
-              <option value="system">Auto · Telegram / device</option>
-              <option value="dark">Always dark</option>
+              <option value="system">Auto · Telegram theme (default)</option>
+              <option value="dark">Always black</option>
               <option value="light">Always light</option>
             </select>
           </label>
@@ -528,7 +578,7 @@ export function CustomizationPage() {
       {/* Templates */}
       <section className="cz-templates" aria-label="Customization templates">
         <div className="cz-templates__head">
-          <h3>{draft.editingMode === 'dark' ? '🌙 Dark' : '☀️ Light'} templates for {RESELLER_NAME}</h3>
+          <h3>{draft.editingMode === 'dark' ? '🌙 Black' : '☀️ Light'} templates for {RESELLER_NAME}</h3>
           <p>
             Pick a starting style. Applying a template changes only this unsaved draft
             (Undo works, links and your text are kept). It never changes profit %,
@@ -549,13 +599,67 @@ export function CustomizationPage() {
               <h4>{template.name}</h4>
               <p>{template.description}</p>
               <small>
-                NEWS {template.news.mode} · radius {template.radius}px · font {template.font}px
+                NEWS {template.news.mode} · shape {template.shapes?.social || 'circle'} · History {template.historyTemplate || 'table'} · radius {template.radius}px
                 {' '}· profile {template.profileButton.visible ? template.profileButton.label : 'hidden'}
               </small>
               <button type="button" className="btn btn--primary btn--sm"
                 onClick={() => applyTemplate(template)}>
                 Apply to {template.mode} draft
               </button>
+            </article>
+          ))}
+        </div>
+      </section>
+
+
+      <section className="cz-templates" aria-label="Shape templates">
+        <div className="cz-templates__head">
+          <h3>◆ Shape templates · {draft.editingMode === 'dark' ? 'Black' : 'Light'}</h3>
+          <p>Choose circle, hexagon, square, rounded, pill, diamond, squircle, blob or arch for social icons, header icons, active tab, buttons and cards. Draft only until Done / Confirm Publish.</p>
+        </div>
+        <div className="cz-templates__grid">
+          {SHAPE_TEMPLATES.map(t => (
+            <article key={t.id} className="cz-template cz-shape-template">
+              <div className="cz-shape-preview" style={shapeCssVars(t.shapes) as any} aria-hidden="true">
+                <span className="cz-shape-preview__social">★</span><span className="cz-shape-preview__header">●</span>
+                <span className="cz-shape-preview__tab">▦</span><span className="cz-shape-preview__button">Button</span>
+              </div>
+              <h4>{t.name}</h4><p>{t.description}</p>
+              <small>{t.shapes.social} social · {t.shapes.header} header · {t.shapes.tab} tab · {t.shapes.button} button · {t.shapes.card} card</small>
+              <button type="button" className="btn btn--primary btn--sm" onClick={() => {
+                apply(d => { d.c.shapes = structuredClone(t.shapes); }); setPage('order');
+                showToast('info', `${t.name} shapes applied to ${draft.editingMode} draft.`);
+              }}>Apply shapes</button>
+            </article>
+          ))}
+        </div>
+        <div className="cz-shape-selectors">
+          {([['social','Social icons'],['header','Header icons'],['tab','Active tab'],['button','Buttons'],['card','Cards']] as const).map(([key,label]) => (
+            <label key={key} className="cz-field"><span>{label} shape</span>
+              <select className="form-input" value={c.shapes[key]}
+                onChange={e => apply(d => { d.c.shapes[key] = e.target.value as ShapeKind; })}>
+                {SHAPE_KINDS.map(k => <option key={k} value={k}>{k}</option>)}
+              </select></label>
+          ))}
+        </div>
+      </section>
+
+      <section className="cz-templates" aria-label="History templates">
+        <div className="cz-templates__head">
+          <h3>◷ History templates · {draft.editingMode === 'dark' ? 'Black' : 'Light'}</h3>
+          <p>Many History styles. Pick one and the phone opens History with your own orders. Filters and search stay. Draft only until Done / Confirm Publish.</p>
+        </div>
+        <div className="cz-templates__grid">
+          {HISTORY_TEMPLATE_GALLERY.map(t => (
+            <article key={t.id} className={`cz-template cz-history-template ${c.historyTemplate === t.id ? 'cz-template--active' : ''}`}>
+              <div className={`cz-history-mini history-variant--${t.id}`} aria-hidden="true">
+                <span><b>#79640041</b><em>Completed</em></span><span><b>#77132347</b><em>Processing</em></span>
+              </div>
+              <h4>{t.name}</h4><p>{t.description}</p>
+              <button type="button" className="btn btn--primary btn--sm" onClick={() => {
+                apply(d => { d.c.historyTemplate = t.id; }); setPage('history'); setSelection(null);
+                showToast('info', `${t.name} History applied to ${draft.editingMode} draft.`);
+              }}>{c.historyTemplate === t.id ? 'Selected' : 'Apply History'}</button>
             </article>
           ))}
         </div>
@@ -581,10 +685,10 @@ export function CustomizationPage() {
                 onClick={() => setSelection({ kind: 'block', page, id: b.id })}
               >
                 <span className="cz-layer__grip">⠿</span>
-                <span className="cz-layer__label">{b.label}<small>{b.type}{b.visible ? '' : ' · hidden'}</small></span>
-                <button type="button" title={b.visible ? 'Hide' : 'Show'} onClick={e => { e.stopPropagation(); patchBlock(b.id, x => { x.visible = !x.visible; }); }}>{b.visible ? '👁' : '🙈'}</button>
-                <button type="button" title="Move up" onClick={e => { e.stopPropagation(); apply(d => { d.c.layout.pages[page] = move(d.c.layout.pages[page], i, -1); }); }}>↑</button>
-                <button type="button" title="Move down" onClick={e => { e.stopPropagation(); apply(d => { d.c.layout.pages[page] = move(d.c.layout.pages[page], i, 1); }); }}>↓</button>
+                <span className="cz-layer__label">{b.label}<small>{b.type}{b.visible ? '' : ' · disabled'}</small></span>
+                <button type="button" className={b.visible ? 'cz-disable-btn' : 'cz-enable-btn'} title={b.visible ? 'Disable (moves to Disabled list)' : 'Enable'} onClick={e => { e.stopPropagation(); patchBlock(b.id, x => { x.visible = !x.visible; }); }}>{b.visible ? 'Disable' : 'Enable'}</button>
+                <button type="button" title="Move up" onClick={e => { e.stopPropagation(); apply(d => { d.c.layout.pages[page] = move(d.c.layout.pages[page], i, -1); if (page === 'order') d.c.layout.orderCustomized = true; }); }}>↑</button>
+                <button type="button" title="Move down" onClick={e => { e.stopPropagation(); apply(d => { d.c.layout.pages[page] = move(d.c.layout.pages[page], i, 1); if (page === 'order') d.c.layout.orderCustomized = true; }); }}>↓</button>
               </div>
             ))}
             {!blocks.length && <p className="cz-hint">No blocks on this page. Add one below.</p>}
@@ -608,45 +712,11 @@ export function CustomizationPage() {
                 }}>+ {f.label}</button>
             ))}
           </div>
-          <h3 className="cz-panel__title" style={{ marginTop: 18 }}>Restore deleted / hidden</h3>
-          <div className="cz-library">
-            {blocks.filter(b => !b.visible).map(b => (
-              <button key={b.id} type="button" className="btn btn--secondary btn--sm"
-                onClick={() => patchBlock(b.id, x => { x.visible = true; })}>↩ {b.label}</button>
-            ))}
-            {!c.header.avatar.visible && <button type="button" className="btn btn--secondary btn--sm"
-              onClick={() => apply(d => { d.c.header.avatar.visible = true; })}>↩ Profile picture</button>}
-            {!c.header.identityVisible && <button type="button" className="btn btn--secondary btn--sm"
-              onClick={() => apply(d => { d.c.header.identityVisible = true; })}>↩ Name + balance group</button>}
-            {!c.header.name.visible && <button type="button" className="btn btn--secondary btn--sm"
-              onClick={() => apply(d => { d.c.header.name.visible = true; })}>↩ Name</button>}
-            {!c.header.verified.visible && <button type="button" className="btn btn--secondary btn--sm"
-              onClick={() => apply(d => { d.c.header.verified.visible = true; })}>↩ Verified sign</button>}
-            {!c.header.balance.visible && <button type="button" className="btn btn--secondary btn--sm"
-              onClick={() => apply(d => { d.c.header.balance.visible = true; })}>↩ Balance</button>}
-            {c.header.customItems.filter(i => !i.visible).map(i => (
-              <button key={i.id} type="button" className="btn btn--secondary btn--sm"
-                onClick={() => apply(d => { const it = d.c.header.customItems.find(x => x.id === i.id); if (it) it.visible = true; })}>↩ Header icon {i.label || i.icon}</button>
-            ))}
-            {!c.profileButton.visible && <button type="button" className="btn btn--secondary btn--sm"
-              onClick={() => apply(d => { d.c.profileButton.visible = true; })}>↩ Add Funds button</button>}
-            {!c.features.notifications && <button type="button" className="btn btn--secondary btn--sm"
-              onClick={() => apply(d => { d.c.features.notifications = true; })}>↩ Notification bell</button>}
-            {!c.features.search && <button type="button" className="btn btn--secondary btn--sm"
-              onClick={() => apply(d => { d.c.features.search = true; })}>↩ Search icon</button>}
-            {c.socials.filter(x => !x.visible).map(x => (
-              <button key={x.id} type="button" className="btn btn--secondary btn--sm"
-                onClick={() => apply(d => { const y = d.c.socials.find(z => z.id === x.id); if (y) y.visible = true; })}>↩ {x.label}</button>
-            ))}
-            {c.tabs.filter(x => !x.visible).map(x => (
-              <button key={x.id} type="button" className="btn btn--secondary btn--sm"
-                onClick={() => apply(d => { const y = d.c.tabs.find(z => z.id === x.id); if (y) y.visible = true; })}>↩ {x.label} tab</button>
-            ))}
-          </div>
-          <p className="cz-hint">Delete in the phone removes the element from the customer app for this {draft.editingMode} theme. Restore it here or from the + library.</p>
+          <DisabledPanel draft={draft} apply={apply}
+            onOpen={(p, sel) => { if (p) setPage(p); setSelection(sel); }} />
           <label className="cz-check">
             <input type="checkbox" checked={showHidden} onChange={e => setShowHidden(e.target.checked)} />
-            Show hidden blocks as ghosts in simulation
+            Show disabled blocks as ghosts in simulation (off = disabled stays only in Disabled list)
           </label>
         </aside>
 
@@ -682,6 +752,7 @@ export function CustomizationPage() {
             onMoveBlock={(id, dir) => apply(d => {
               const list = d.c.layout.pages[page];
               d.c.layout.pages[page] = move(list, list.findIndex(b => b.id === id), dir);
+              if (page === 'order') d.c.layout.orderCustomized = true;
             })}
             onDuplicateBlock={id => {
               const src = blocks.find(b => b.id === id); if (!src) return;
@@ -744,6 +815,7 @@ export function CustomizationPage() {
               onMove={dir => apply(d => {
                 const list = d.c.layout.pages[page];
                 d.c.layout.pages[page] = move(list, list.findIndex(b => b.id === selectedBlock.id), dir);
+                if (page === 'order') d.c.layout.orderCustomized = true;
               })}
             />
           )}
@@ -796,8 +868,8 @@ export function CustomizationPage() {
             {c.tabs.map((t, i) => (
               <div key={t.id} className={`cz-layer ${selection?.kind === 'tab' && selection.id === t.id ? 'cz-layer--active' : ''}`}
                 onClick={() => { setSelection({ kind: 'tab', id: t.id }); setPage(t.id as PageId); }}>
-                <span className="cz-layer__label">{GLYPHS[t.icon] || '•'} {t.label}<small>{t.id}{t.id === 'order' ? ' · always on' : t.visible ? '' : ' · hidden'}</small></span>
-                <button type="button" title={t.visible ? 'Hide' : 'Show'} onClick={e => { e.stopPropagation(); apply(d => { const x = d.c.tabs[i]; x.visible = x.id === 'order' ? true : !x.visible; }); }}>{t.visible ? '👁' : '🙈'}</button>
+                <span className="cz-layer__icon">{CUSTOMER_TABS.find(x => x.id === t.id)?.icon || CUSTOMER_TAB_ICONS[t.icon] || '•'}</span><span className="cz-layer__label">{t.label}<small>{t.id}{t.id === 'order' ? ' · always on' : t.visible ? '' : ' · disabled'}</small></span>
+                {t.id !== 'order' && <button type="button" className={t.visible ? 'cz-disable-btn' : 'cz-enable-btn'} title={t.visible ? 'Disable tab (moves to Disabled list)' : 'Enable tab'} onClick={e => { e.stopPropagation(); apply(d => { const x = d.c.tabs[i]; x.visible = !x.visible; }); }}>{t.visible ? 'Disable' : 'Enable'}</button>}
                 <button type="button" title="Move up" onClick={e => { e.stopPropagation(); apply(d => { d.c.tabs = move(d.c.tabs, i, -1); }); }}>↑</button>
                 <button type="button" title="Move down" onClick={e => { e.stopPropagation(); apply(d => { d.c.tabs = move(d.c.tabs, i, 1); }); }}>↓</button>
               </div>
@@ -809,8 +881,8 @@ export function CustomizationPage() {
             {c.socials.map((s, i) => (
               <div key={s.id} className={`cz-layer ${selection?.kind === 'social' && selection.id === s.id ? 'cz-layer--active' : ''}`}
                 onClick={() => setSelection({ kind: 'social', id: s.id })}>
-                <span className="cz-layer__label">{GLYPHS[s.icon] || '•'} {s.label}<small>{s.id}{s.visible ? '' : ' · hidden'}</small></span>
-                <button type="button" title={s.visible ? 'Hide' : 'Show'} onClick={e => { e.stopPropagation(); apply(d => { d.c.socials[i].visible = !d.c.socials[i].visible; }); }}>{s.visible ? '👁' : '🙈'}</button>
+                <span className="cz-layer__icon cz-layer__icon--social">{PLATFORM_ICONS[s.icon] || PLATFORM_ICONS[s.id] || PLATFORM_ICONS.other}</span><span className="cz-layer__label">{s.label}<small>{s.id}{s.visible ? '' : ' · disabled'}</small></span>
+                <button type="button" className={s.visible ? 'cz-disable-btn' : 'cz-enable-btn'} title={s.visible ? 'Disable social (moves to Disabled list)' : 'Enable social'} onClick={e => { e.stopPropagation(); apply(d => { d.c.socials[i].visible = !d.c.socials[i].visible; }); }}>{s.visible ? 'Disable' : 'Enable'}</button>
                 <button type="button" title="Move up" onClick={e => { e.stopPropagation(); apply(d => { d.c.socials = move(d.c.socials, i, -1); }); }}>↑</button>
                 <button type="button" title="Move down" onClick={e => { e.stopPropagation(); apply(d => { d.c.socials = move(d.c.socials, i, 1); }); }}>↓</button>
               </div>
@@ -820,7 +892,207 @@ export function CustomizationPage() {
           <LegacyPanels draft={draft} apply={apply} />
         </aside>
       </div>
+
+      {/* Always-visible action bar: Done / Discard / Confirm Publish.
+          Fixed above the bottom of the screen on mobile and desktop so
+          admin never has to hunt for a confirm button after a change. */}
+      <div className={`cz-actionbar ${unsaved ? 'cz-actionbar--unsaved' : ''}`} role="region" aria-label="Customization actions">
+        <div className="cz-actionbar__status" aria-live="polite">
+          <strong>{publishing ? 'Publishing…' : readyToPublish && unsaved ? '✓ Ready to Publish' : unsaved ? `● ${changeCount} unsaved change${changeCount === 1 ? '' : 's'}` : '✓ Live — no changes'}</strong>
+          <small>{unsaved ? `${RESELLER_NAME} · Black + Light · not live yet` : `${RESELLER_NAME} · customers see this now`}</small>
+        </div>
+        <div className="cz-actionbar__buttons">
+          <button type="button" className="btn btn--secondary btn--sm" disabled={!past.length || publishing} onClick={undo} title="Undo">↩</button>
+          <button type="button" className="btn btn--secondary btn--sm" disabled={!future.length || publishing} onClick={redo} title="Redo">↪</button>
+          <button type="button" className="btn btn--secondary" disabled={!unsaved || publishing} onClick={() => setConfirmAction('discard')}>Discard</button>
+          <button type="button" className="btn btn--secondary cz-actionbar__done" disabled={publishing} onClick={done}>✓ Done</button>
+          <button type="button" className="btn btn--primary cz-actionbar__publish" disabled={!unsaved || publishing} onClick={() => setConfirmAction('publish')}>
+            {publishing ? 'Publishing…' : 'Confirm Publish'}
+          </button>
+        </div>
+      </div>
+
+      {confirmAction && (
+        <div className="cz-confirm-overlay" role="dialog" aria-modal="true"
+          aria-label={confirmAction === 'publish' ? 'Confirm publish' : 'Confirm discard'}
+          onClick={() => !publishing && setConfirmAction(null)}>
+          <div className="cz-confirm" onClick={e => e.stopPropagation()}>
+            <h3>{confirmAction === 'publish' ? 'Confirm Publish?' : 'Discard unsaved changes?'}</h3>
+            {confirmAction === 'publish' ? (
+              <>
+                <p>Publish {changeCount} changed section{changeCount === 1 ? '' : 's'} for <strong>{RESELLER_NAME}</strong> ({RESELLER_ID})?
+                  Black and Light themes save together. Default for customers: <strong>{draft.defaultMode === 'system' ? 'Auto · Telegram theme' : draft.defaultMode === 'dark' ? 'Always black' : 'Always light'}</strong>.
+                  Profit %, discount % and balance do not change.</p>
+                {changedSections.length > 0 && (
+                  <ul className="cz-confirm__list">
+                    {changedSections.map(x => <li key={x}>{x}</li>)}
+                  </ul>
+                )}
+              </>
+            ) : (
+              <p>Throw away {changeCount} unsaved changed section{changeCount === 1 ? '' : 's'} and go back to the live {RESELLER_NAME} customization? This cannot be undone.</p>
+            )}
+            {error && <div className="cz-error">{error}</div>}
+            <div className="cz-confirm__buttons">
+              <button type="button" className="btn btn--secondary" disabled={publishing} onClick={() => setConfirmAction(null)}>Cancel</button>
+              {confirmAction === 'publish' ? (
+                <button type="button" className="btn btn--primary" disabled={publishing} onClick={confirmPublish}>
+                  {publishing ? 'Publishing…' : '✓ Yes, Publish live'}
+                </button>
+              ) : (
+                <button type="button" className="btn btn--primary" onClick={discard}>Yes, Discard</button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+// ─── Disabled list: everything disabled, enable any time ────────
+// Disabled = visible:false (or feature/news/invite off). It disappears
+// from the customer app and the simulation main layout, stays here in
+// the draft, and Publish saves it per reseller + theme variant.
+// Backend/client normalization keeps visible:false, so nothing here
+// resurrects on reload. Only custom blocks/icons can be removed for good.
+type DisabledKind = 'block' | 'social' | 'tab' | 'header' | 'feature';
+interface DisabledItem {
+  key: string; kind: DisabledKind; name: string; meta: string;
+  icon?: React.ReactNode; page?: PageId; selection?: Selection;
+  enable: (d: Draft) => void; remove?: (d: Draft) => void;
+}
+function DisabledPanel({ draft, apply, onOpen }: {
+  draft: Draft;
+  apply: (fn: (d: Draft) => void, key?: string) => void;
+  onOpen: (page: PageId | null, selection: Selection) => void;
+}) {
+  const c = draft.c;
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<'all' | DisabledKind>('all');
+  const items: DisabledItem[] = [];
+
+  for (const p of PAGE_IDS) {
+    for (const b of c.layout.pages[p]) {
+      if (b.visible) continue;
+      items.push({
+        key: `block:${p}:${b.id}`, kind: 'block', name: b.label,
+        meta: `${PAGE_LABELS[p]} block · ${b.type}`, page: p,
+        selection: { kind: 'block', page: p, id: b.id },
+        enable: d => { const x = d.c.layout.pages[p].find(y => y.id === b.id); if (x) x.visible = true; },
+        remove: isCustomBlock(b.type)
+          ? d => { d.c.layout.pages[p] = d.c.layout.pages[p].filter(y => y.id !== b.id); }
+          : undefined,
+      });
+    }
+  }
+  for (const s of c.socials) {
+    if (s.visible) continue;
+    items.push({
+      key: `social:${s.id}`, kind: 'social', name: s.label, meta: `Social platform · ${s.id}`,
+      icon: PLATFORM_ICONS[s.icon] || PLATFORM_ICONS[s.id] || PLATFORM_ICONS.other,
+      page: 'order', selection: { kind: 'social', id: s.id },
+      enable: d => { const x = d.c.socials.find(y => y.id === s.id); if (x) x.visible = true; },
+    });
+  }
+  for (const t of c.tabs) {
+    if (t.visible || t.id === 'order') continue;
+    items.push({
+      key: `tab:${t.id}`, kind: 'tab', name: `${t.label} tab`, meta: `Bottom tab · ${t.id}`,
+      icon: CUSTOMER_TABS.find(x => x.id === t.id)?.icon || CUSTOMER_TAB_ICONS[t.icon],
+      page: t.id as PageId, selection: { kind: 'tab', id: t.id },
+      enable: d => { const x = d.c.tabs.find(y => y.id === t.id); if (x) x.visible = true; },
+    });
+  }
+  const headerItems: { id: string; name: string; off: boolean; enable: (d: Draft) => void }[] = [
+    { id: 'avatar', name: 'Profile picture', off: !c.header.avatar.visible, enable: d => { d.c.header.avatar.visible = true; } },
+    { id: 'identity', name: 'Name + balance group', off: !c.header.identityVisible, enable: d => { d.c.header.identityVisible = true; } },
+    { id: 'name', name: 'Name', off: !c.header.name.visible, enable: d => { d.c.header.name.visible = true; } },
+    { id: 'verified', name: 'Verified sign', off: !c.header.verified.visible, enable: d => { d.c.header.verified.visible = true; } },
+    { id: 'balance', name: 'Balance', off: !c.header.balance.visible, enable: d => { d.c.header.balance.visible = true; } },
+    { id: 'profileButton', name: c.profileButton.label || 'Add Funds button', off: !c.profileButton.visible, enable: d => { d.c.profileButton.visible = true; } },
+  ];
+  for (const h of headerItems) {
+    if (!h.off) continue;
+    items.push({
+      key: `header:${h.id}`, kind: 'header', name: h.name, meta: 'Header element',
+      page: 'order', selection: { kind: 'element', id: h.id }, enable: h.enable,
+    });
+  }
+  for (const i of c.header.customItems) {
+    if (i.visible) continue;
+    items.push({
+      key: `header:custom:${i.id}`, kind: 'header', name: `Header icon ${i.label || i.icon}`,
+      meta: 'Custom header icon', icon: <HeaderIcon icon={i.icon} size={20} />,
+      page: 'order', selection: { kind: 'element', id: `custom:${i.id}` },
+      enable: d => { const x = d.c.header.customItems.find(y => y.id === i.id); if (x) x.visible = true; },
+      remove: d => {
+        d.c.header.customItems = d.c.header.customItems.filter(y => y.id !== i.id);
+        d.c.header.order = d.c.header.order.filter(o => o !== `custom:${i.id}`);
+      },
+    });
+  }
+  // Feature switches that are not already represented by a disabled block.
+  const featureItems: { key: string; name: string; off: boolean; enable: (d: Draft) => void }[] = [
+    { key: 'notifications', name: 'Notification bell', off: !c.features.notifications, enable: d => { d.c.features.notifications = true; } },
+    { key: 'search', name: 'Search icon', off: !c.features.search, enable: d => { d.c.features.search = true; } },
+    { key: 'deposit', name: 'Deposit feature', off: !c.features.deposit, enable: d => { d.c.features.deposit = true; } },
+    { key: 'holidayPromo', name: 'Holiday / promo discount', off: !c.features.holidayPromo, enable: d => { d.c.features.holidayPromo = true; } },
+  ];
+  for (const f of featureItems) {
+    if (!f.off) continue;
+    items.push({ key: `feature:${f.key}`, kind: 'feature', name: f.name, meta: 'Feature switch', enable: f.enable });
+  }
+
+  const q = query.trim().toLowerCase();
+  const shown = items.filter(i =>
+    (kind === 'all' || i.kind === kind)
+    && (!q || `${i.name} ${i.meta}`.toLowerCase().includes(q)));
+
+  return (
+    <section id="cz-disabled-list" aria-label="Disabled list">
+      <h3 className="cz-panel__title" style={{ marginTop: 18 }}>
+        🚫 Disabled list ({items.length})
+      </h3>
+      <p className="cz-hint">
+        Disabled elements are removed from the customer app and simulation for this{' '}
+        {draft.editingMode === 'dark' ? 'Black' : 'Light'} theme. Enable any of them here
+        whenever you want, then Publish to save for {RESELLER_NAME}.
+      </p>
+      <div className="cz-disabled-tools">
+        <input className="form-input" type="search" value={query} placeholder="Search disabled…"
+          aria-label="Search disabled list" onChange={e => setQuery(e.target.value)} />
+        <select className="form-input" value={kind} aria-label="Filter disabled list"
+          onChange={e => setKind(e.target.value as 'all' | DisabledKind)}>
+          <option value="all">All types</option>
+          <option value="block">Blocks</option>
+          <option value="social">Social</option>
+          <option value="tab">Tabs</option>
+          <option value="header">Header</option>
+          <option value="feature">Features</option>
+        </select>
+      </div>
+      {shown.map(i => (
+        <div key={i.key} className="cz-layer cz-layer--hidden">
+          {i.icon && <span className="cz-layer__icon cz-layer__icon--social">{i.icon}</span>}
+          <span className="cz-layer__label">{i.name}<small>{i.meta} · disabled</small></span>
+          {i.selection && (
+            <button type="button" title="Open in simulation"
+              onClick={() => onOpen(i.page || null, i.selection || null)}>Open</button>
+          )}
+          <button type="button" className="cz-enable-btn" title={`Enable ${i.name}`}
+            onClick={() => apply(i.enable)}>Enable</button>
+          {i.remove && (
+            <button type="button" className="cz-disable-btn" title={`Remove ${i.name} permanently`}
+              onClick={() => { if (window.confirm(`Remove ${i.name} permanently? This cannot be enabled later.`)) apply(i.remove!); }}>
+              Remove
+            </button>
+          )}
+        </div>
+      ))}
+      {!items.length && <p className="cz-hint">Nothing disabled. Use Disable on any block, social, tab or header element and it will wait here.</p>}
+      {!!items.length && !shown.length && <p className="cz-hint">No disabled element matches your search/filter.</p>}
+    </section>
   );
 }
 
@@ -881,8 +1153,8 @@ function BlockInspector({ block, page, patch, onDuplicate, onRemove, onMove }: {
       <h3 className="cz-panel__title">Block: {block.label}</h3>
       <p className="cz-hint">{PAGE_LABELS[page]} · {block.type}{custom ? ' · custom (can repeat)' : ''}</p>
       <div className="cz-actions">
-        <button type="button" className="btn btn--secondary btn--sm" onClick={() => patch(b => { b.visible = !b.visible; })}>
-          {block.visible ? '🙈 Hide' : '👁 Show'}
+        <button type="button" className={`btn btn--sm ${block.visible ? 'btn--danger' : 'btn--primary'}`} onClick={() => patch(b => { b.visible = !b.visible; })}>
+          {block.visible ? 'Disable (to Disabled list)' : 'Enable'}
         </button>
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => onMove(-1)}>↑ Up</button>
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => onMove(1)}>↓ Down</button>
@@ -947,9 +1219,13 @@ function TabInspector({ tab, patch }: { tab: Draft['c']['tabs'][number]; patch: 
     <div className="cz-inspector">
       <h3 className="cz-panel__title">Bottom tab: {tab.label}</h3>
       <div className="cz-row-between">
-        <span>Visible{tab.id === 'order' ? ' (always on)' : ''}</span>
-        <Toggle checked={tab.visible} label={`Show ${tab.id} tab`}
-          onChange={v => patch(t => { t.visible = t.id === 'order' ? true : v; })} />
+        <span>{tab.visible ? 'Enabled' : 'Disabled'}{tab.id === 'order' ? ' (always on)' : ''}</span>
+        {tab.id !== 'order' && (
+          <button type="button" className={`btn btn--sm ${tab.visible ? 'btn--danger' : 'btn--primary'}`}
+            onClick={() => patch(t => { t.visible = !t.visible; })}>
+            {tab.visible ? 'Disable tab' : 'Enable tab'}
+          </button>
+        )}
       </div>
       <label className="cz-field"><span>Tab label</span>
         <input className="form-input" value={tab.label} maxLength={20}
@@ -981,10 +1257,13 @@ function SocialInspector({ social, patch }: { social: Draft['c']['socials'][numb
     <div className="cz-inspector">
       <h3 className="cz-panel__title">Social button: {social.label}</h3>
       <div className="cz-row-between">
-        <span>Visible</span>
-        <Toggle checked={social.visible} label={`Show ${social.id}`}
-          onChange={v => patch(s => { s.visible = v; })} />
+        <span>{social.visible ? 'Enabled' : 'Disabled · in Disabled list'}</span>
+        <button type="button" className={`btn btn--sm ${social.visible ? 'btn--danger' : 'btn--primary'}`}
+          onClick={() => patch(s => { s.visible = !s.visible; })}>
+          {social.visible ? `Disable ${social.label}` : `Enable ${social.label}`}
+        </button>
       </div>
+      <p className="cz-hint">Disabling removes it from the customer app and simulation. Enable it any time from the Disabled list. Publish saves it.</p>
       <label className="cz-field"><span>Label</span>
         <input className="form-input" value={social.label} maxLength={24}
           onChange={e => patch(s => { s.label = e.target.value; }, `soc-label-${social.id}`)} />
@@ -1239,8 +1518,8 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
               onClick={() => moveEl(-1)}>{identityEl ? '↑' : '←'}</button>
             <button type="button" title={identityEl ? 'Move down in name/balance group' : 'Move right in header'}
               onClick={() => moveEl(1)}>{identityEl ? '↓' : '→'}</button>
-            <button type="button" title={visible ? `Delete ${title} from customer app` : `Restore ${title}`}
-              onClick={() => setVisible(!visible)}>{visible ? '🗑' : '↩'}</button>
+            <button type="button" title={visible ? `Disable ${title} (moves to Disabled list)` : `Enable ${title}`}
+              onClick={() => setVisible(!visible)}>{visible ? '🚫' : '✅'}</button>
             <button type="button" title="Close editor" onClick={onClose}>✕</button>
           </span>
         </div>
@@ -1417,7 +1696,7 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
         </div>
         <button type="button" className={visible ? 'btn btn--danger btn--sm' : 'btn btn--primary btn--sm'}
           onClick={() => setVisible(!visible)}>
-          {visible ? `Delete ${title}` : `Restore ${title}`}
+          {visible ? `🚫 Disable ${title} (to Disabled list)` : `✅ Enable ${title}`}
         </button>
       </div>
     );
@@ -1435,8 +1714,8 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
           <span>
             <button type="button" title="Move tab left" onClick={() => actions.apply(d => { d.c.tabs = move(d.c.tabs, i, -1); })}>←</button>
             <button type="button" title="Move tab right" onClick={() => actions.apply(d => { d.c.tabs = move(d.c.tabs, i, 1); })}>→</button>
-            <button type="button" title={tab.visible ? 'Delete tab from customer app' : 'Restore tab'}
-              onClick={() => patch(t => { t.visible = t.id === 'order' ? true : !t.visible; })}>{tab.visible ? '🙈' : '👁'}</button>
+            {tab.id !== 'order' && <button type="button" title={tab.visible ? 'Disable tab (moves to Disabled list)' : 'Enable tab'}
+              onClick={() => patch(t => { t.visible = !t.visible; })}>{tab.visible ? '🚫' : '✅'}</button>}
             <button type="button" title="Close editor" onClick={onClose}>✕</button>
           </span>
         </div>
@@ -1458,6 +1737,12 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
           <MiniColor label="Active" value={tab.activeColor} onChange={v => patch(t => { t.activeColor = v; }, `tab-ca-${tab.id}`)} />
           <MiniColor label="Icon" value={tab.iconColor} onChange={v => patch(t => { t.iconColor = v; }, `tab-ci-${tab.id}`)} />
         </div>
+        {tab.id !== 'order' && (
+          <button type="button" className={`btn btn--sm ${tab.visible ? 'btn--danger' : 'btn--primary'}`}
+            onClick={() => patch(t => { t.visible = !t.visible; })}>
+            {tab.visible ? `🚫 Disable ${tab.label} tab` : `✅ Enable ${tab.label} tab`}
+          </button>
+        )}
       </div>
     );
   }
@@ -1473,8 +1758,8 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
           <span>
             <button type="button" title="Move left" onClick={() => actions.apply(d => { d.c.socials = move(d.c.socials, i, -1); })}>←</button>
             <button type="button" title="Move right" onClick={() => actions.apply(d => { d.c.socials = move(d.c.socials, i, 1); })}>→</button>
-            <button type="button" title={social.visible ? 'Delete social from customer app' : 'Restore social'}
-              onClick={() => patch(s => { s.visible = !s.visible; })}>{social.visible ? '🙈' : '👁'}</button>
+            <button type="button" title={social.visible ? 'Disable social (moves to Disabled list)' : 'Enable social'}
+              onClick={() => patch(s => { s.visible = !s.visible; })}>{social.visible ? '🚫' : '✅'}</button>
             <button type="button" title="Close editor" onClick={onClose}>✕</button>
           </span>
         </div>
@@ -1494,6 +1779,10 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
           <MiniColor label="Icon" value={social.iconColor} onChange={v => patch(s => { s.iconColor = v; }, `soc-ci-${social.id}`)} />
           <MiniColor label="Background" value={social.bgColor} onChange={v => patch(s => { s.bgColor = v; }, `soc-cb-${social.id}`)} />
         </div>
+        <button type="button" className={`btn btn--sm ${social.visible ? 'btn--danger' : 'btn--primary'}`}
+          onClick={() => patch(s => { s.visible = !s.visible; })}>
+          {social.visible ? `🚫 Disable ${social.label} (to Disabled list)` : `✅ Enable ${social.label}`}
+        </button>
       </div>
     );
   }
@@ -1509,8 +1798,8 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
         <span>
           <button type="button" title="Move up" onClick={() => actions.onMoveBlock(block.id, -1)}>↑</button>
           <button type="button" title="Move down" onClick={() => actions.onMoveBlock(block.id, 1)}>↓</button>
-          <button type="button" title={block.visible ? 'Delete block from customer app' : 'Restore block'}
-            onClick={() => patch(b => { b.visible = !b.visible; })}>{block.visible ? '🙈' : '👁'}</button>
+          <button type="button" title={block.visible ? 'Disable block (moves to Disabled list)' : 'Enable block'}
+            onClick={() => patch(b => { b.visible = !b.visible; })}>{block.visible ? '🚫' : '✅'}</button>
           {custom && <button type="button" title="Duplicate block" onClick={() => actions.onDuplicateBlock(block.id)}>⧉</button>}
           <button type="button" title="Delete block from customer app (restore from + library)" onClick={() => actions.onRemoveBlock(block.id)}>🗑</button>
           <button type="button" title="Close editor" onClick={onClose}>✕</button>
@@ -1545,7 +1834,7 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
             </select>
             <button type="button" className="btn btn--secondary btn--sm"
               onClick={() => actions.apply(d => { d.c.profileButton.visible = !d.c.profileButton.visible; })}>
-              {c.profileButton.visible ? 'Hide button' : 'Show button'}
+              {c.profileButton.visible ? 'Disable button' : 'Enable button'}
             </button>
           </div>
           {c.profileButton.action === 'url' && (
@@ -1691,7 +1980,7 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
       <div ref={screenRef} className="cz-phone__screen cz-customer" style={{
         background: style.bg || '#080d19',
         color: ensureContrast(style.text, style.bg || '#080d19', 4.5, readableTextOn(style.bg || '#080d19')),
-        padding: style.padding || 0, gap: style.gap || 0,
+        padding: style.padding ? `${Math.min(style.padding, 12)}px 0` : 0, gap: style.gap || 0,
         ['--sim-bg' as any]: style.bg || '#080d19',
         ['--sim-text' as any]: ensureContrast(style.text, style.bg || '#080d19', 4.5, readableTextOn(style.bg || '#080d19')),
         ['--sim-muted' as any]: mutedOn(style.bg || '#080d19'),
@@ -1699,6 +1988,7 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
         ['--sim-border' as any]: isLightColor(style.bg || '#080d19') ? 'rgba(120,53,15,.20)' : 'rgba(255,255,255,.12)',
         ['--brand-primary' as any]: draft.primary,
         ['--brand-secondary' as any]: draft.secondary,
+        ...shapeCssVars(c.shapes),
         ['--brand-primary-text' as any]: readableTextOn(draft.primary),
         ['--brand-secondary-text' as any]: readableTextOn(draft.secondary),
         ['--page-bg' as any]: style.bg || '#080d19',
@@ -1736,19 +2026,24 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
               style={{
                 width: `${b.width}%`, maxWidth: '100%', boxSizing: 'border-box', marginInline: 'auto',
                 marginTop: b.margin, marginBottom: b.margin,
-                height: b.height || undefined, minHeight: b.height || undefined, padding: b.padding || undefined,
-                borderRadius: b.radius || undefined, lineHeight: 1.3,
+                height: b.height || undefined, minHeight: b.height || undefined,
+                // Functional mock already is the one customer card; wrapper
+                // stays flat so simulation has no double border/padding.
+                padding: isCustomBlock(b.type) ? b.padding || undefined : 0,
+                borderRadius: isCustomBlock(b.type) ? b.radius || undefined : undefined, lineHeight: 1.3,
                 zoom: b.font && b.font !== 14 ? b.font / 14 : undefined,
                 textAlign: b.align, overflowWrap: 'anywhere',
                 color: b.colors.text ? ensureContrast(b.colors.text, b.colors.bg || style.bg || '#080d19', 4.5, readableTextOn(b.colors.bg || style.bg || '#080d19')) : undefined,
-                background: b.colors.bg || undefined,
-                border: b.colors.border ? `1px solid ${b.colors.border}` : undefined,
-                overflow: b.height || b.radius || b.colors.bg || b.colors.border ? 'hidden' : undefined,
+                background: isCustomBlock(b.type) ? b.colors.bg || undefined : 'transparent',
+                border: isCustomBlock(b.type) && b.colors.border ? `1px solid ${b.colors.border}` : undefined,
+                overflow: isCustomBlock(b.type) && (b.height || b.radius || b.colors.bg || b.colors.border) ? 'hidden' : undefined,
                 ['--block-text' as any]: b.colors.text || undefined,
                 ['--block-bg' as any]: b.colors.bg || undefined,
                 ['--block-border' as any]: b.colors.border || undefined,
                 ['--block-accent' as any]: b.colors.accent || undefined,
                 ['--block-icon' as any]: b.colors.icon || undefined,
+                ['--block-padding' as any]: b.padding ? `${b.padding}px` : undefined,
+                ['--block-radius' as any]: b.radius ? `${b.radius}px` : undefined,
                 ['--blk-accent' as any]: ensureContrast(b.colors.accent || draft.secondary, b.colors.bg || style.bg || '#080d19', 3.5, draft.secondary),
                 ['--blk-icon' as any]: ensureContrast(b.colors.icon || b.colors.accent || draft.secondary, b.colors.bg || style.bg || '#080d19', 3.5, draft.secondary),
               }}
@@ -1797,7 +2092,7 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
             <button key={f.type} type="button"
               onClick={() => { actions.onAddBlock(f.type, f.label); setAddOpen(false); }}>+ {f.label}</button>
           ))}
-          <b>Restore deleted / hidden</b>
+          <b>Disabled list · enable</b>
           {c.layout.pages[page].filter(b => !b.visible).map(b => (
             <button key={b.id} type="button" onClick={() => { actions.patchBlock(b.id, x => { x.visible = true; }); setAddOpen(false); }}>
               ↩ {b.label}
@@ -1875,6 +2170,7 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
         WebkitBackdropFilter: 'blur(16px)', paddingTop: 4,
         minHeight: Math.max(0, ...visibleTabs.map(t => t.height || 0)) || undefined,
         ['--brand-primary' as any]: draft.primary, ['--brand-secondary' as any]: draft.secondary,
+        ...shapeCssVars(c.shapes),
       }}>
         {visibleTabs.map(t => {
           const active = t.id === page;
@@ -1893,7 +2189,7 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
               title={`${t.label} tab — tap to open and edit here`}>
               {active && <span style={{ position: 'absolute', top: -5, left: '50%', transform: 'translateX(-50%)',
                 width: 28, height: 3, borderRadius: 2, background: color, boxShadow: `0 0 8px ${color}` }} />}
-              <span className={`bottom-nav__icon ${active ? 'bottom-nav__item--active' : ''}`}
+              <span className={`bottom-nav__icon ${active ? 'bottom-nav__item--active bottom-nav__icon--shape' : ''}`}
                 style={active ? { color, transform: 'scale(1.1)', filter: `drop-shadow(0 0 6px ${color})`, display: 'inline-flex' }
                   : { color: ensureContrast(t.iconColor || '#64748b', tabBg, 3.5, '#64748b'), display: 'inline-flex' }}>{icon}</span>
               {selected
@@ -2159,7 +2455,7 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
     case 'verify':
       return (
         <div style={{ background: 'var(--page-card)', border: '1px solid var(--page-border)',
-          borderRadius: 18, padding: '20px 16px', margin: '12px 16px', display: 'flex',
+          borderRadius: b.radius || 18, padding: '16px', margin: '0 16px', display: 'flex',
           flexDirection: 'column', gap: 14, alignItems: 'center', textAlign: 'center' }}>
           <span style={{ fontSize: 13, color: 'var(--page-card-muted)', lineHeight: 1.4 }}>
             <EditableText multiline value={b.text || 'Verify your phone number to unlock additional benefits and improve account security'} onCommit={editText} />
@@ -2244,24 +2540,29 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
             </div>
             <div className="order-details-card__row"><span>Min Order</span><span className="bold">100</span></div>
             <div className="order-details-card__row"><span>Max Order</span><span className="bold">100,000</span></div>
-            <div className="order-details-card__row"><span>Price per 1000</span><span className="bold highlight">440.00 ETB</span></div>
+            <div className="order-details-card__row"><span>Rate per 1000</span><span className="bold highlight">440.00 ETB</span></div>
+            <div className="order-details-card__row"><span>Average Time</span><span className="bold" style={{ color: 'var(--brand-secondary)' }}>Not specified</span></div>
           </div>
           <Field label="Link" value="https://instagram.com/username" />
           <Field label="Quantity" value="1000" />
           <div className="order-total-card">
             <span>Total Charge</span><span className="order-total-card__amount">440.00 ETB</span>
           </div>
-          <button type="button" className="deposit-submit" style={{ background: secondary, color: readableTextOn(secondary) }}>
-            <EditableText value={b.label === 'Order form' ? 'Place Order' : b.label} onCommit={editLabel} />
+          <button type="button" className="deposit-submit cz-place-order" style={{ background: b.colors.bg || primary, color: b.colors.text || readableTextOn(b.colors.bg || primary) }}>
+            <EditableText value={b.label && b.label !== 'Order form' ? b.label : 'Place Order'} onCommit={editLabel} />
           </button>
         </div>
       );
     case 'topServices':
       return (
-        <CustomerSection header={<EditableText value={b.label} onCommit={editLabel} />}>
-          <CustomerCell title="#6766 TikTok Video Views" subtitle="Fast start" after={<b>440 ETB</b>} />
-          <CustomerCell title="Instagram Followers" subtitle="Real accounts" after={<b>120 ETB</b>} />
-        </CustomerSection>
+        <div className="top-services-block" style={{ margin: '0 16px' }}>
+          <button type="button" style={{ width: '100%', padding: '14px 16px', borderRadius: b.radius || 16,
+            border: `1px solid ${b.colors.border || 'var(--page-border)'}`, background: b.colors.bg || 'var(--page-card)',
+            color: b.colors.text || 'var(--page-card-text)', fontSize: 15, fontWeight: 700, cursor: 'pointer', textAlign: 'center' }}>
+            <EditableText value={b.label || 'Top Services'} onCommit={editLabel} />
+          </button>
+          {b.text ? <div style={{ marginTop: 8, fontSize: 13, opacity: 0.8 }}><EditableText value={b.text} onCommit={editText} /></div> : null}
+        </div>
       );
     case 'filters':
       return (
@@ -2275,25 +2576,39 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
       );
     case 'search':
       return <div className="history-search cz-customer-input">Search by order ID or link…</div>;
-    case 'orders':
-      return (
-        <div className="history-table-wrapper">
+    case 'orders': {
+      const tpl = c.historyTemplate || 'table';
+      const card = (o: PreviewData['orders'][number]) => (
+        <article className="history-card" key={o.id}>
+          <div className="history-card__top"><span className="history-card__id">{o.id} ⧉</span>
+            <span className={`status-badge status-${o.status.toLowerCase()}`}>{o.status.toUpperCase()}</span></div>
+          <div className="history-card__service">{o.name}</div>
+          <div className="history-card__meta"><span>Qty 100</span><span>Start 0</span><span>Remains 0</span>
+            <span>{o.date || 'Today'}</span><span className="history-card__charge">{o.charge || '44.0000'} ETB</span></div>
+        </article>
+      );
+      if (tpl === 'table') return (
+        <div className="history-table-wrapper history-variant--table">
           <table className="history-table-new">
             <thead><tr><th>ID</th><th>SERVICE</th><th className="col-center">QTY</th><th className="col-center">CHARGE</th></tr></thead>
-            <tbody>
-              {preview.orders.map(o => (
-                <tr key={o.id}>
-                  <td className="col-id"><span className="order-id-text">{o.id}</span>
-                    <span className={`status-badge status-${o.status.toLowerCase()}`}>{o.status.toUpperCase()}</span></td>
-                  <td className="col-service"><div className="service-name-text">{o.name}</div></td>
-                  <td className="col-center">100</td>
-                  <td className="col-charge"><div className="charge-amount">{o.charge || '44.0000'}</div><div className="charge-currency">ETB</div></td>
-                </tr>
-              ))}
-            </tbody>
+            <tbody>{preview.orders.map(o => (
+              <tr key={o.id}><td className="col-id"><span className="order-id-text">{o.id}</span>
+                <span className={`status-badge status-${o.status.toLowerCase()}`}>{o.status.toUpperCase()}</span></td>
+                <td className="col-service"><div className="service-name-text">{o.name}</div></td>
+                <td className="col-center">100</td>
+                <td className="col-charge"><div className="charge-amount">{o.charge || '44.0000'}</div><div className="charge-currency">ETB</div></td></tr>
+            ))}</tbody>
           </table>
         </div>
       );
+      if (tpl === 'grouped') return (
+        <div className="history-table-wrapper history-variant--grouped">
+          <h3 className="history-group-title">{preview.orders[0]?.date || 'Today'}</h3>
+          <div className="history-list">{preview.orders.map(card)}</div>
+        </div>
+      );
+      return <div className={`history-table-wrapper history-variant--${tpl}`}><div className="history-list">{preview.orders.map(card)}</div></div>;
+    }
     case 'balance':
       return (
         <div className="deposit-hero deposit-hero--dark">
@@ -2395,7 +2710,7 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
     case 'settings':
       return <Row title={b.label} sub="Telegram theme colors" onTitle={editLabel} />;
     case 'theme':
-      return <Row title={b.label} sub={`${draft.editingMode === 'dark' ? 'Dark' : 'Light'} · Auto (Telegram/device)`} onTitle={editLabel} />;
+      return <Row title={b.label} sub={`${draft.editingMode === 'dark' ? 'Black' : 'Light'} · Auto (Telegram)`} onTitle={editLabel} />;
     case 'language':
       return <Row title={b.label} sub="English" onTitle={editLabel} />;
     case 'logout':
