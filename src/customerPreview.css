@@ -1013,3 +1013,26 @@
 .cz-customer .platform-card__icon-wrapper svg{width:26px;height:26px;flex:0 0 auto}
 .cz-customer .platform-card--selected .platform-card__icon-wrapper,.cz-customer .cz-social--selected .platform-card__icon-wrapper{outline:2px solid var(--brand-secondary,#00f5d4);outline-offset:2px}
 .cz-customer .cz-place-order{width:100%;padding:16px;border:none;border-radius:12px;font-weight:700;font-size:15px;cursor:pointer;margin-top:8px}
+
+/* Shape templates exact customer parity */
+.cz-customer .platform-card__icon-wrapper{border-radius:var(--shape-social-radius,50%)!important;clip-path:var(--shape-social-clip,none)}
+.cz-customer .global-header__action-btn,.cz-customer .global-header__custom-btn,.cz-customer .global-header__verified-badge{border-radius:var(--shape-header-radius,50%)!important;clip-path:var(--shape-header-clip,none)}
+.cz-customer .bottom-nav__icon--shape{width:42px;height:30px;padding:4px 8px;box-sizing:border-box;background:color-mix(in srgb,var(--brand-secondary) 18%,transparent);border-radius:var(--shape-tab-radius,999px);clip-path:var(--shape-tab-clip,none)}
+.cz-customer .global-header__add-funds-btn,.cz-customer .deposit-submit,.cz-customer .filter-pill,.cz-customer .preset-btn{border-radius:var(--shape-button-radius,999px)!important;clip-path:var(--shape-button-clip,none)}
+.cz-customer .news-ticker,.cz-customer .platform-grid,.cz-customer .selection-section,.cz-customer .verify-card,.cz-customer .history-card,.cz-customer .history-table-wrapper{border-radius:var(--shape-card-radius,14px)!important}
+.cz-customer .history-list{display:flex;flex-direction:column;gap:10px;padding:0 2px}
+.cz-customer .history-card{background:var(--page-card,#101827);color:var(--page-card-text,#fff);border:1px solid var(--page-border,rgba(255,255,255,.1));padding:14px;box-sizing:border-box;min-width:0}
+.cz-customer .history-card__top,.cz-customer .history-card__meta{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.cz-customer .history-card__id{font-weight:800;white-space:nowrap}
+.cz-customer .history-card__service{font-weight:700;margin-top:8px;overflow-wrap:anywhere}
+.cz-customer .history-card__meta{margin-top:10px;color:var(--page-card-muted,#94a3b8);font-size:12px;flex-wrap:wrap}
+.cz-customer .history-card__charge{font-weight:900;color:var(--brand-primary)}
+.cz-customer .history-variant--classic .history-card{border-radius:0!important;border-left:0;border-right:0}
+.cz-customer .history-variant--compact .history-list{gap:0}.cz-customer .history-variant--compact .history-card{padding:9px 12px;border-radius:0!important}
+.cz-customer .history-variant--timeline .history-list{position:relative;margin-left:14px;border-left:2px solid var(--brand-secondary);padding-left:18px}
+.cz-customer .history-variant--timeline .history-card{position:relative}.cz-customer .history-variant--timeline .history-card:before{content:'';position:absolute;left:-25px;top:18px;width:10px;height:10px;border-radius:50%;background:var(--brand-secondary)}
+.cz-customer .history-variant--chips .status-badge{font-size:12px;padding:6px 10px;border-radius:999px}
+.cz-customer .history-variant--grid .history-list{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cz-customer .history-variant--minimal .history-card{background:transparent;border:0;border-bottom:1px solid var(--page-border);border-radius:0!important;padding:12px 2px}
+.cz-customer .history-variant--detailed .history-card{padding:18px}.cz-customer .history-variant--detailed .history-card__meta{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cz-customer .history-group-title{font-weight:900;margin:16px 2px 8px;color:var(--page-text,#fff)}
