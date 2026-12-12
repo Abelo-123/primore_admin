@@ -232,6 +232,7 @@ export interface AdminSettings {
   top_services_ids: string;
   brand_primary_color?: string;
   brand_secondary_color?: string;
+  customization?: any;
   sms_ethiopia_api_key?: string;
 }
 

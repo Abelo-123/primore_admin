@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { getSettings, updateSetting, type AdminSettings } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
+import { CustomizationCard } from './CustomizationCard';
 
 const DEFAULT_BRAND_PRIMARY = '#ffd700';
 const DEFAULT_BRAND_SECONDARY = '#00f5d4';
@@ -135,6 +136,14 @@ export function SettingsPage() {
           await save('brand_primary_color', primary);
           await save('brand_secondary_color', secondary);
         }}
+      />
+
+      <CustomizationCard
+        customization={settings.customization}
+        primary={normalizeHex(settings.brand_primary_color, DEFAULT_BRAND_PRIMARY)}
+        secondary={normalizeHex(settings.brand_secondary_color, DEFAULT_BRAND_SECONDARY)}
+        saving={saving === 'app_customization'}
+        onSave={(value) => save('app_customization', value)}
       />
 
       {/* App Control */}
