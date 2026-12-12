@@ -3,25 +3,65 @@ import { getAdminServices, getDeposits, getOrders, getSettings, getUsers, update
 import { useAdmin } from '../../AdminApp';
 import {
   CUSTOM_BLOCK_TYPES, DEFAULT_CUSTOMIZATION, FUNCTIONAL_BLOCKS, PAGE_IDS, PAGE_LABELS,
-  isCustomBlock, makeBlock, normalizeCustomization,
-  type AppCustomization, type LayoutBlock, type PageId,
+  isCustomBlock, makeBlock, normalizeCustomization, variantFromCore,
+  type AppCustomization, type LayoutBlock, type PageId, type ThemeMode, type ThemePreference,
 } from '../../customization';
 import {
-  DEFAULT_BRAND_PRIMARY, DEFAULT_BRAND_SECONDARY, applyBrandTheme, normalizeHex, readableTextOn,
+  DEFAULT_BRAND_PRIMARY, DEFAULT_BRAND_SECONDARY, applyBrandTheme, ensureContrast, isLightColor, mutedOn, normalizeHex, readableTextOn,
 } from '../../brandTheme';
 import {
   CUSTOMIZATION_TEMPLATES, applyCustomizationTemplate, type CustomizationTemplate,
 } from '../../customizationTemplates';
+import { CUSTOMER_TABS, PLATFORM_ICONS, TAB_ICONS as CUSTOMER_TAB_ICONS } from '../../customerIcons';
+import '../../customerPreview.css';
 import {
   CUSTOMIZATION_DRAFT_KEY, RESELLER_ID, RESELLER_INITIAL, RESELLER_NAME,
   scopedLocalGet, scopedLocalRemove, scopedLocalSet, serverResellerMismatch,
 } from '../../reseller';
 
-interface Draft { c: AppCustomization; primary: string; secondary: string }
+interface VariantDraft { c: AppCustomization; primary: string; secondary: string }
+interface Draft extends VariantDraft {
+  editingMode: ThemeMode;
+  defaultMode: ThemePreference;
+  variants: Record<ThemeMode, VariantDraft>;
+}
+function draftFromCustomization(c: AppCustomization, primary: string, secondary: string): Draft {
+  const appearance = c.appearance!;
+  const toVariant = (mode: ThemeMode): VariantDraft => {
+    const v = appearance[mode];
+    const { brandPrimaryColor, brandSecondaryColor, ...core } = v as any;
+    return { c: normalizeCustomization(core), primary: brandPrimaryColor, secondary: brandSecondaryColor };
+  };
+  const variants = { dark: toVariant('dark'), light: toVariant('light') };
+  // Legacy published theme is the one matching page bg; start editing there
+  // with its real brand colors, other variant keeps its own.
+  const legacyLight = isLightColor(c.layout.pageStyles.order.bg || '#080d19');
+  const editingMode: ThemeMode = appearance.mode === 'dark' || appearance.mode === 'light'
+    ? appearance.mode : legacyLight ? 'light' : 'dark';
+  if (!c.appearance || !(c as any).__hasAppearance) {
+    variants[editingMode].primary = primary;
+    variants[editingMode].secondary = secondary;
+  }
+  const current = variants[editingMode];
+  return { c: structuredClone(current.c), primary: current.primary, secondary: current.secondary,
+    editingMode, defaultMode: appearance.mode, variants };
+}
+function syncDraftVariant(d: Draft) {
+  const core = structuredClone(d.c); delete core.appearance;
+  d.variants[d.editingMode] = { c: core, primary: d.primary, secondary: d.secondary };
+}
+function draftPublishPayload(d: Draft): AppCustomization {
+  const copy = structuredClone(d); syncDraftVariant(copy);
+  const payloadVariant = (mode: ThemeMode) => variantFromCore(copy.variants[mode].c,
+    copy.variants[mode].primary.toLowerCase(), copy.variants[mode].secondary.toLowerCase());
+  const core = structuredClone(copy.c); delete core.appearance;
+  return { ...core, appearance: { mode: copy.defaultMode, dark: payloadVariant('dark'), light: payloadVariant('light') } };
+}
 type Selection =
   | { kind: 'block'; page: PageId; id: string }
   | { kind: 'tab'; id: string }
   | { kind: 'social'; id: string }
+  | { kind: 'element'; id: 'profileButton' | 'notifications' | 'search' }
   | null;
 
 interface PreviewData {
@@ -141,11 +181,11 @@ export function CustomizationPage() {
     setLoading(true); setLoadError('');
     try {
       const s = await getSettings();
-      const initial: Draft = {
-        c: normalizeCustomization(s.customization),
-        primary: normalizeHex(s.brand_primary_color, DEFAULT_BRAND_PRIMARY),
-        secondary: normalizeHex(s.brand_secondary_color, DEFAULT_BRAND_SECONDARY),
-      };
+      const normalized = normalizeCustomization(s.customization);
+      (normalized as any).__hasAppearance = !!s.customization?.appearance;
+      const initial: Draft = draftFromCustomization(normalized,
+        normalizeHex(s.brand_primary_color, DEFAULT_BRAND_PRIMARY),
+        normalizeHex(s.brand_secondary_color, DEFAULT_BRAND_SECONDARY));
       // Simulation mirrors the customer app as the admin's own bot user.
       // Telegram identity selects exactly that user; other customers' rows
       // are filtered out, and missing fields keep clearly-labelled samples.
@@ -201,11 +241,13 @@ export function CustomizationPage() {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed?.resellerId === RESELLER_ID && parsed?.draft?.c) {
-            const candidate: Draft = {
-              c: normalizeCustomization(parsed.draft.c),
-              primary: normalizeHex(parsed.draft.primary, initial.primary),
-              secondary: normalizeHex(parsed.draft.secondary, initial.secondary),
-            };
+            const candidate: Draft = parsed.draft.variants && parsed.draft.editingMode
+              ? { ...parsed.draft, c: normalizeCustomization(parsed.draft.c),
+                  variants: { dark: { ...parsed.draft.variants.dark, c: normalizeCustomization(parsed.draft.variants.dark.c) },
+                              light: { ...parsed.draft.variants.light, c: normalizeCustomization(parsed.draft.variants.light.c) } } }
+              : draftFromCustomization(normalizeCustomization(parsed.draft.c),
+                  normalizeHex(parsed.draft.primary, initial.primary),
+                  normalizeHex(parsed.draft.secondary, initial.secondary));
             if (JSON.stringify(candidate) !== JSON.stringify(initial)) restored = candidate;
           }
         }
@@ -254,6 +296,7 @@ export function CustomizationPage() {
       const next = structuredClone(prev);
       mutate(next);
       syncLegacy(prev.c, next.c);
+      syncDraftVariant(next);
       const now = Date.now();
       const coalesce = coalesceKey && lastPush.current.key === coalesceKey && now - lastPush.current.at < 900;
       if (!coalesce) {
@@ -300,6 +343,8 @@ export function CustomizationPage() {
   const depositTab = c.tabs.find(t => t.id === 'deposit');
   const depositWarning = (!c.features.deposit || depositTab?.visible === false)
     && !(c.profileButton.visible && c.profileButton.action === 'deposit');
+  const hiddenOrderPickers = ['category', 'service'].filter(type =>
+    !c.layout.pages.order.some(b => b.type === type && b.visible));
 
   const patchBlock = (id: string, fn: (b: LayoutBlock) => void, key = '') =>
     apply(d => { const b = d.c.layout.pages[page].find(x => x.id === id); if (b) fn(b); }, key);
@@ -350,11 +395,12 @@ export function CustomizationPage() {
     setError(''); setPublishing(true);
     const snapshot = structuredClone(draft);
     try {
-      await updateSetting('app_customization', JSON.stringify(snapshot.c));
+      await updateSetting('app_customization', JSON.stringify(draftPublishPayload(snapshot)));
       setLive(prev => { const n = prev ? { ...prev, c: snapshot.c } : prev; liveRef.current = n; return n; });
-      await updateSetting('brand_primary_color', snapshot.primary.toLowerCase());
+      const brandVariant = snapshot.defaultMode === 'system' ? snapshot : snapshot.variants[snapshot.defaultMode];
+      await updateSetting('brand_primary_color', brandVariant.primary.toLowerCase());
       setLive(prev => { const n = prev ? { ...prev, primary: snapshot.primary } : prev; liveRef.current = n; return n; });
-      await updateSetting('brand_secondary_color', snapshot.secondary.toLowerCase());
+      await updateSetting('brand_secondary_color', brandVariant.secondary.toLowerCase());
       liveRef.current = snapshot; setLive(snapshot);
       scopedLocalRemove(CUSTOMIZATION_DRAFT_KEY);
       setRestoredDraft(false);
@@ -375,20 +421,32 @@ export function CustomizationPage() {
   const resetDefaults = () => {
     setAppliedTemplate('');
     apply(d => {
-      d.c = structuredClone(DEFAULT_CUSTOMIZATION);
-      d.primary = DEFAULT_BRAND_PRIMARY; d.secondary = DEFAULT_BRAND_SECONDARY;
+      const template = CUSTOMIZATION_TEMPLATES.find(t => t.mode === d.editingMode)!;
+      const result = applyCustomizationTemplate(structuredClone(DEFAULT_CUSTOMIZATION), template);
+      d.c = result.c; d.primary = result.primary; d.secondary = result.secondary;
     });
   };
   // Templates change the draft only (undoable, autosaved locally per
   // reseller). They carry no profit/discount/balance fields at all.
+  const switchMode = (mode: ThemeMode) => {
+    if (!draft || draft.editingMode === mode) return;
+    apply(d => {
+      syncDraftVariant(d);
+      d.editingMode = mode;
+      const v = d.variants[mode];
+      d.c = structuredClone(v.c); d.primary = v.primary; d.secondary = v.secondary;
+    });
+    setSelection(null); setAppliedTemplate('');
+  };
   const applyTemplate = (template: CustomizationTemplate) => {
+    if (template.mode !== draft.editingMode) switchMode(template.mode);
     apply(d => {
       const result = applyCustomizationTemplate(d.c, template);
       d.c = result.c; d.primary = result.primary; d.secondary = result.secondary;
     });
     setAppliedTemplate(template.name);
     setSelection(null);
-    showToast('info', `${template.name} applied to the ${RESELLER_NAME} draft. Publish to save it.`);
+    showToast('info', `${template.name} applied to the ${template.mode} theme draft. Publish to save both themes.`);
   };
 
   return (
@@ -417,6 +475,11 @@ export function CustomizationPage() {
         </div>
       </div>
       {error && <div className="cz-error">{error}</div>}
+      {hiddenOrderPickers.length > 0 && (
+        <div className="cz-warning">
+          Warning: {hiddenOrderPickers.join(' and ')} picker hidden. Customers can still start from a social platform, but cannot change that selection from the Order page until you restore it from the + library.
+        </div>
+      )}
       {depositWarning && (
         <div className="cz-warning">
           Warning: Deposit is hidden and the profile button does not open Deposit, so customers may have no way to add funds.
@@ -436,10 +499,36 @@ export function CustomizationPage() {
         </div>
       )}
 
+      <section className="cz-templates" aria-label="Dark and light themes">
+        <div className="cz-templates__head">
+          <h3>Dark theme + Light theme</h3>
+          <p>Pick a separate template and layout for each. Preview and edit both here.
+            Customers follow Telegram/device mode, or their own More theme toggle.</p>
+        </div>
+        <div className="cz-actions" role="tablist" aria-label="Editing theme">
+          {(['dark', 'light'] as ThemeMode[]).map(mode => (
+            <button key={mode} type="button" role="tab" aria-selected={draft.editingMode === mode}
+              className={`btn btn--sm ${draft.editingMode === mode ? 'btn--primary' : 'btn--secondary'}`}
+              onClick={() => switchMode(mode)}>
+              {mode === 'dark' ? '🌙 Dark theme' : '☀️ Light theme'}{draft.editingMode === mode ? ' · editing' : ''}
+            </button>
+          ))}
+          <label className="cz-field" style={{ minWidth: 220 }}>
+            <span>Default for customers</span>
+            <select className="form-input" value={draft.defaultMode}
+              onChange={e => apply(d => { d.defaultMode = e.target.value as ThemePreference; })}>
+              <option value="system">Auto · Telegram / device</option>
+              <option value="dark">Always dark</option>
+              <option value="light">Always light</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
       {/* Templates */}
       <section className="cz-templates" aria-label="Customization templates">
         <div className="cz-templates__head">
-          <h3>Templates for {RESELLER_NAME}</h3>
+          <h3>{draft.editingMode === 'dark' ? '🌙 Dark' : '☀️ Light'} templates for {RESELLER_NAME}</h3>
           <p>
             Pick a starting style. Applying a template changes only this unsaved draft
             (Undo works, links and your text are kept). It never changes profit %,
@@ -448,7 +537,7 @@ export function CustomizationPage() {
           </p>
         </div>
         <div className="cz-templates__grid">
-          {CUSTOMIZATION_TEMPLATES.map(template => (
+          {CUSTOMIZATION_TEMPLATES.filter(t => t.mode === draft.editingMode).map(template => (
             <article key={template.id} className="cz-template"
               style={{ background: template.pageBg, color: template.pageText, borderColor: template.border }}>
               <div className="cz-template__swatches" aria-hidden="true">
@@ -465,7 +554,7 @@ export function CustomizationPage() {
               </small>
               <button type="button" className="btn btn--primary btn--sm"
                 onClick={() => applyTemplate(template)}>
-                Apply to draft
+                Apply to {template.mode} draft
               </button>
             </article>
           ))}
@@ -519,7 +608,28 @@ export function CustomizationPage() {
                 }}>+ {f.label}</button>
             ))}
           </div>
-          {!missingFunctional.length && <p className="cz-hint">All {PAGE_LABELS[page]} features are already on the page.</p>}
+          <h3 className="cz-panel__title" style={{ marginTop: 18 }}>Restore deleted / hidden</h3>
+          <div className="cz-library">
+            {blocks.filter(b => !b.visible).map(b => (
+              <button key={b.id} type="button" className="btn btn--secondary btn--sm"
+                onClick={() => patchBlock(b.id, x => { x.visible = true; })}>↩ {b.label}</button>
+            ))}
+            {!c.profileButton.visible && <button type="button" className="btn btn--secondary btn--sm"
+              onClick={() => apply(d => { d.c.profileButton.visible = true; })}>↩ Add Funds button</button>}
+            {!c.features.notifications && <button type="button" className="btn btn--secondary btn--sm"
+              onClick={() => apply(d => { d.c.features.notifications = true; })}>↩ Notification bell</button>}
+            {!c.features.search && <button type="button" className="btn btn--secondary btn--sm"
+              onClick={() => apply(d => { d.c.features.search = true; })}>↩ Search icon</button>}
+            {c.socials.filter(x => !x.visible).map(x => (
+              <button key={x.id} type="button" className="btn btn--secondary btn--sm"
+                onClick={() => apply(d => { const y = d.c.socials.find(z => z.id === x.id); if (y) y.visible = true; })}>↩ {x.label}</button>
+            ))}
+            {c.tabs.filter(x => !x.visible).map(x => (
+              <button key={x.id} type="button" className="btn btn--secondary btn--sm"
+                onClick={() => apply(d => { const y = d.c.tabs.find(z => z.id === x.id); if (y) y.visible = true; })}>↩ {x.label} tab</button>
+            ))}
+          </div>
+          <p className="cz-hint">Delete in the phone removes the element from the customer app for this {draft.editingMode} theme. Restore it here or from the + library.</p>
           <label className="cz-check">
             <input type="checkbox" checked={showHidden} onChange={e => setShowHidden(e.target.checked)} />
             Show hidden blocks as ghosts in simulation
@@ -543,6 +653,7 @@ export function CustomizationPage() {
             onSelectBlock={id => setSelection({ kind: 'block', page, id })}
             onSelectTab={id => { setPage(id as PageId); setSelection({ kind: 'tab', id }); }}
             onSelectSocial={id => setSelection({ kind: 'social', id })}
+            onSelectElement={id => setSelection({ kind: 'element', id })}
             onClearSelection={() => setSelection(null)}
             onDragStart={id => {
               dragRef.current = { page, id };
@@ -570,7 +681,12 @@ export function CustomizationPage() {
               setSelection({ kind: 'block', page, id: copy.id });
             }}
             onRemoveBlock={id => {
-              apply(d => { d.c.layout.pages[page] = d.c.layout.pages[page].filter(b => b.id !== id); });
+              apply(d => {
+                const b = d.c.layout.pages[page].find(x => x.id === id);
+                if (!b) return;
+                if (isCustomBlock(b.type)) d.c.layout.pages[page] = d.c.layout.pages[page].filter(x => x.id !== id);
+                else b.visible = false; // delete from customer; restore from library
+              });
               setSelection(null);
             }}
             onAddBlock={(type, label) => {
@@ -603,7 +719,12 @@ export function CustomizationPage() {
                 setSelection({ kind: 'block', page, id: copy.id });
               }}
               onRemove={() => {
-                apply(d => { d.c.layout.pages[page] = d.c.layout.pages[page].filter(b => b.id !== selectedBlock.id); });
+                apply(d => {
+                  const b = d.c.layout.pages[page].find(x => x.id === selectedBlock.id);
+                  if (!b) return;
+                  if (isCustomBlock(b.type)) d.c.layout.pages[page] = d.c.layout.pages[page].filter(x => x.id !== b.id);
+                  else b.visible = false;
+                });
                 setSelection(null);
               }}
               onMove={dir => apply(d => {
@@ -752,7 +873,7 @@ function BlockInspector({ block, page, patch, onDuplicate, onRemove, onMove }: {
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => onMove(-1)}>↑ Up</button>
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => onMove(1)}>↓ Down</button>
         {custom && <button type="button" className="btn btn--secondary btn--sm" onClick={onDuplicate}>⧉ Duplicate</button>}
-        <button type="button" className="btn btn--danger btn--sm" onClick={onRemove}>Remove</button>
+        <button type="button" className="btn btn--danger btn--sm" onClick={onRemove}>Delete</button>
       </div>
       <label className="cz-field"><span>Block name / label</span>
         <input className="form-input" value={block.label} maxLength={60}
@@ -977,6 +1098,7 @@ interface InlineActions {
   onDuplicateBlock: (id: string) => void;
   onRemoveBlock: (id: string) => void;
   onAddBlock: (type: string, label?: string) => void;
+  onSelectElement?: (id: 'profileButton' | 'notifications' | 'search') => void;
 }
 
 function EditableText({ value, onCommit, className, style, multiline }: {
@@ -1034,6 +1156,58 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
   if (!selection) return null;
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
+  if (selection.kind === 'element') {
+    const isProfile = selection.id === 'profileButton';
+    const visible = isProfile ? c.profileButton.visible
+      : selection.id === 'notifications' ? c.features.notifications : c.features.search;
+    const title = isProfile ? 'Add Funds button'
+      : selection.id === 'notifications' ? 'Notification bell' : 'Search icon';
+    const setVisible = (v: boolean) => actions.apply(d => {
+      if (isProfile) d.c.profileButton.visible = v;
+      else if (selection.id === 'notifications') d.c.features.notifications = v;
+      else d.c.features.search = v;
+    });
+    return (
+      <div className="cz-inline" onClick={stop} onPointerDown={stop}>
+        <div className="cz-inline__head"><b>{title}</b>
+          <span>
+            <button type="button" title={visible ? `Delete ${title} from customer app` : `Restore ${title}`}
+              onClick={() => setVisible(!visible)}>{visible ? '🗑' : '↩'}</button>
+            <button type="button" title="Close editor" onClick={onClose}>✕</button>
+          </span>
+        </div>
+        {isProfile ? (
+          <>
+            <div className="cz-inline__row">
+              <input className="form-input" aria-label="Profile button label" value={c.profileButton.label} maxLength={24}
+                onChange={e => actions.apply(d => { d.c.profileButton.label = e.target.value; }, 'pb-label')} />
+              <select className="form-input" aria-label="Profile button action" value={c.profileButton.action}
+                onChange={e => actions.apply(d => { d.c.profileButton.action = e.target.value; })}>
+                <option value="deposit">Add funds</option><option value="invite">Invite friend</option>
+                <option value="url">Custom link</option><option value="order">Order</option>
+                <option value="history">History</option><option value="more">More</option>
+              </select>
+              <select className="form-input" aria-label="Profile button icon" value={c.profileButton.icon}
+                onChange={e => actions.apply(d => { d.c.profileButton.icon = e.target.value; })}>
+                {['plus', 'wallet', 'gift', 'star', 'none'].map(x => <option key={x} value={x}>{x}</option>)}
+              </select>
+            </div>
+            {c.profileButton.action === 'url' && (
+              <input className="form-input" aria-label="Profile button link" value={c.profileButton.url}
+                placeholder="https://…" onChange={e => actions.apply(d => { d.c.profileButton.url = e.target.value; }, 'pb-url')} />
+            )}
+          </>
+        ) : (
+          <p className="cz-hint">Delete removes it from the customer app. Restore it anytime from the + library in the phone.</p>
+        )}
+        <button type="button" className={visible ? 'btn btn--danger btn--sm' : 'btn btn--primary btn--sm'}
+          onClick={() => setVisible(!visible)}>
+          {visible ? `Delete ${title}` : `Restore ${title}`}
+        </button>
+      </div>
+    );
+  }
+
   if (selection.kind === 'tab') {
     const tab = c.tabs.find(t => t.id === selection.id);
     if (!tab) return null;
@@ -1045,7 +1219,7 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
           <span>
             <button type="button" title="Move tab left" onClick={() => actions.apply(d => { d.c.tabs = move(d.c.tabs, i, -1); })}>←</button>
             <button type="button" title="Move tab right" onClick={() => actions.apply(d => { d.c.tabs = move(d.c.tabs, i, 1); })}>→</button>
-            <button type="button" title={tab.visible ? 'Hide tab' : 'Show tab'}
+            <button type="button" title={tab.visible ? 'Delete tab from customer app' : 'Restore tab'}
               onClick={() => patch(t => { t.visible = t.id === 'order' ? true : !t.visible; })}>{tab.visible ? '🙈' : '👁'}</button>
             <button type="button" title="Close editor" onClick={onClose}>✕</button>
           </span>
@@ -1083,7 +1257,7 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
           <span>
             <button type="button" title="Move left" onClick={() => actions.apply(d => { d.c.socials = move(d.c.socials, i, -1); })}>←</button>
             <button type="button" title="Move right" onClick={() => actions.apply(d => { d.c.socials = move(d.c.socials, i, 1); })}>→</button>
-            <button type="button" title={social.visible ? 'Hide' : 'Show'}
+            <button type="button" title={social.visible ? 'Delete social from customer app' : 'Restore social'}
               onClick={() => patch(s => { s.visible = !s.visible; })}>{social.visible ? '🙈' : '👁'}</button>
             <button type="button" title="Close editor" onClick={onClose}>✕</button>
           </span>
@@ -1119,10 +1293,10 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
         <span>
           <button type="button" title="Move up" onClick={() => actions.onMoveBlock(block.id, -1)}>↑</button>
           <button type="button" title="Move down" onClick={() => actions.onMoveBlock(block.id, 1)}>↓</button>
-          <button type="button" title={block.visible ? 'Hide block' : 'Show block'}
+          <button type="button" title={block.visible ? 'Delete block from customer app' : 'Restore block'}
             onClick={() => patch(b => { b.visible = !b.visible; })}>{block.visible ? '🙈' : '👁'}</button>
           {custom && <button type="button" title="Duplicate block" onClick={() => actions.onDuplicateBlock(block.id)}>⧉</button>}
-          <button type="button" title="Remove block" onClick={() => actions.onRemoveBlock(block.id)}>🗑</button>
+          <button type="button" title="Delete block from customer app (restore from + library)" onClick={() => actions.onRemoveBlock(block.id)}>🗑</button>
           <button type="button" title="Close editor" onClick={onClose}>✕</button>
         </span>
       </div>
@@ -1243,6 +1417,7 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
   const style = c.layout.pageStyles[page];
   const visibleTabs = c.tabs.filter(t => t.visible && (t.id !== 'deposit' || c.features.deposit));
   const [addOpen, setAddOpen] = useState(false);
+  const [simSheet, setSimSheet] = useState<null | 'category' | 'service' | 'search' | 'notifications' | 'verify' | 'withdraw'>(null);
   const screenRef = useRef<HTMLDivElement>(null);
 
   const startResize = (e: React.PointerEvent, block: LayoutBlock, mode: 'width' | 'height' | 'both') => {
@@ -1295,9 +1470,36 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
     <div className="cz-phone">
       <div className="cz-phone__notch" />
       <div className="cz-phone__status"><span>9:41</span><span>{RESELLER_NAME}</span><span>▂▄▆</span></div>
-      <div ref={screenRef} className="cz-phone__screen" style={{
-        background: style.bg || '#080d19', color: style.text || '#ffffff',
-        padding: Math.max(10, style.padding), gap: Math.max(8, style.gap),
+      <div ref={screenRef} className="cz-phone__screen cz-customer" style={{
+        background: style.bg || '#080d19',
+        color: ensureContrast(style.text, style.bg || '#080d19', 4.5, readableTextOn(style.bg || '#080d19')),
+        padding: style.padding || 0, gap: style.gap || 0,
+        ['--sim-bg' as any]: style.bg || '#080d19',
+        ['--sim-text' as any]: ensureContrast(style.text, style.bg || '#080d19', 4.5, readableTextOn(style.bg || '#080d19')),
+        ['--sim-muted' as any]: mutedOn(style.bg || '#080d19'),
+        ['--sim-card' as any]: isLightColor(style.bg || '#080d19') ? '#ffffff' : 'rgba(18,26,43,.72)',
+        ['--sim-border' as any]: isLightColor(style.bg || '#080d19') ? 'rgba(120,53,15,.20)' : 'rgba(255,255,255,.12)',
+        ['--brand-primary' as any]: draft.primary,
+        ['--brand-secondary' as any]: draft.secondary,
+        ['--brand-primary-text' as any]: readableTextOn(draft.primary),
+        ['--brand-secondary-text' as any]: readableTextOn(draft.secondary),
+        ['--page-bg' as any]: style.bg || '#080d19',
+        ['--page-text' as any]: ensureContrast(style.text, style.bg || '#080d19', 4.5, readableTextOn(style.bg || '#080d19')),
+        ['--page-muted' as any]: mutedOn(style.bg || '#080d19'),
+        ['--page-card' as any]: isLightColor(style.bg || '#080d19') ? '#ffffff' : 'rgba(18,26,43,.72)',
+        ['--page-card-text' as any]: ensureContrast(style.text, isLightColor(style.bg || '#080d19') ? '#ffffff' : '#101827', 4.5, readableTextOn(isLightColor(style.bg || '#080d19') ? '#ffffff' : '#101827')),
+        ['--page-card-muted' as any]: mutedOn(isLightColor(style.bg || '#080d19') ? '#ffffff' : '#101827'),
+        ['--page-border' as any]: isLightColor(style.bg || '#080d19') ? 'rgba(120,53,15,.18)' : 'rgba(255,255,255,.10)',
+        ['--page-icon-bg' as any]: isLightColor(style.bg || '#080d19') ? '#ffffff' : 'rgba(18,26,43,.72)',
+        ['--text-main' as any]: ensureContrast(style.text, style.bg || '#080d19', 4.5, readableTextOn(style.bg || '#080d19')),
+        ['--text-muted' as any]: mutedOn(style.bg || '#080d19'),
+        ['--surface-glass' as any]: isLightColor(style.bg || '#080d19') ? '#ffffff' : 'rgba(18,26,43,.72)',
+        ['--surface-elevated' as any]: isLightColor(style.bg || '#080d19') ? '#fff7ed' : 'rgba(26,37,60,.85)',
+        ['--surface-glass-border' as any]: isLightColor(style.bg || '#080d19') ? 'rgba(120,53,15,.18)' : 'rgba(255,255,255,.10)',
+        ['--tg-theme-bg-color' as any]: isLightColor(style.bg || '#080d19') ? '#ffffff' : '#101827',
+        ['--tg-theme-text-color' as any]: ensureContrast(style.text, isLightColor(style.bg || '#080d19') ? '#ffffff' : '#101827', 4.5, readableTextOn(isLightColor(style.bg || '#080d19') ? '#ffffff' : '#101827')),
+        ['--tg-theme-hint-color' as any]: mutedOn(isLightColor(style.bg || '#080d19') ? '#ffffff' : '#101827'),
+        ['--tg-theme-secondary-bg-color' as any]: style.bg || '#080d19',
       }}>
         {c.layout.pages[page]
           .filter(b => b.visible || showHidden)
@@ -1316,14 +1518,21 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
               style={{
                 width: `${b.width}%`, maxWidth: '100%', boxSizing: 'border-box', marginInline: 'auto',
                 marginTop: b.margin, marginBottom: b.margin,
-                minHeight: b.height || undefined, padding: b.padding,
-                borderRadius: b.radius, fontSize: Math.min(b.font, 24), lineHeight: 1.3,
+                height: b.height || undefined, minHeight: b.height || undefined, padding: b.padding || undefined,
+                borderRadius: b.radius || undefined, lineHeight: 1.3,
+                zoom: b.font && b.font !== 14 ? b.font / 14 : undefined,
                 textAlign: b.align, overflowWrap: 'anywhere',
-                color: b.colors.text || undefined,
-                background: b.colors.bg || (CARD_TYPES.has(b.type) ? 'rgba(127,127,127,.10)' : 'transparent'),
-                border: `1px solid ${b.colors.border || (CARD_TYPES.has(b.type) ? 'rgba(127,127,127,.22)' : 'transparent')}`,
-                ['--blk-accent' as any]: b.colors.accent || draft.secondary,
-                ['--blk-icon' as any]: b.colors.icon || b.colors.accent || draft.secondary,
+                color: b.colors.text ? ensureContrast(b.colors.text, b.colors.bg || style.bg || '#080d19', 4.5, readableTextOn(b.colors.bg || style.bg || '#080d19')) : undefined,
+                background: b.colors.bg || undefined,
+                border: b.colors.border ? `1px solid ${b.colors.border}` : undefined,
+                overflow: b.height || b.radius || b.colors.bg || b.colors.border ? 'hidden' : undefined,
+                ['--block-text' as any]: b.colors.text || undefined,
+                ['--block-bg' as any]: b.colors.bg || undefined,
+                ['--block-border' as any]: b.colors.border || undefined,
+                ['--block-accent' as any]: b.colors.accent || undefined,
+                ['--block-icon' as any]: b.colors.icon || undefined,
+                ['--blk-accent' as any]: ensureContrast(b.colors.accent || draft.secondary, b.colors.bg || style.bg || '#080d19', 3.5, draft.secondary),
+                ['--blk-icon' as any]: ensureContrast(b.colors.icon || b.colors.accent || draft.secondary, b.colors.bg || style.bg || '#080d19', 3.5, draft.secondary),
               }}
               title={`${b.label} — tap to edit inside the phone`}
             >
@@ -1358,6 +1567,10 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
       {addOpen && (
         <div className="cz-add-menu" onClick={e => e.stopPropagation()}>
           <b>Add to {PAGE_LABELS[page]}</b>
+          <b>Preview sheet (exact customer modal)</b>
+          {(['category','service','search','notifications','verify','withdraw'] as const).map(k => (
+            <button key={k} type="button" onClick={() => { setSimSheet(k); setAddOpen(false); }}>👁 {k} sheet</button>
+          ))}
           {CUSTOM_BLOCK_TYPES.map(t => (
             <button key={t.type} type="button"
               onClick={() => { actions.onAddBlock(t.type); setAddOpen(false); }}>+ {t.label}</button>
@@ -1366,28 +1579,80 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
             <button key={f.type} type="button"
               onClick={() => { actions.onAddBlock(f.type, f.label); setAddOpen(false); }}>+ {f.label}</button>
           ))}
+          <b>Restore deleted / hidden</b>
+          {c.layout.pages[page].filter(b => !b.visible).map(b => (
+            <button key={b.id} type="button" onClick={() => { actions.patchBlock(b.id, x => { x.visible = true; }); setAddOpen(false); }}>
+              ↩ {b.label}
+            </button>
+          ))}
+          {!c.profileButton.visible && <button type="button" onClick={() => { actions.apply(d => { d.c.profileButton.visible = true; }); setAddOpen(false); }}>↩ Add Funds button</button>}
+          {!c.features.notifications && <button type="button" onClick={() => { actions.apply(d => { d.c.features.notifications = true; }); setAddOpen(false); }}>↩ Notification bell</button>}
+          {!c.features.search && <button type="button" onClick={() => { actions.apply(d => { d.c.features.search = true; }); setAddOpen(false); }}>↩ Search icon</button>}
+          {c.socials.filter(x => !x.visible).map(x => (
+            <button key={x.id} type="button" onClick={() => { actions.patchSocial(x.id, y => { y.visible = true; }); setAddOpen(false); }}>↩ {x.label} social</button>
+          ))}
+          {c.tabs.filter(x => !x.visible).map(x => (
+            <button key={x.id} type="button" onClick={() => { actions.patchTab(x.id, y => { y.visible = true; }); setAddOpen(false); }}>↩ {x.label} tab</button>
+          ))}
         </div>
       )}
+
+      {simSheet && (() => {
+        const bg = style.bg || '#080d19'; const light = isLightColor(bg);
+        const card = light ? '#ffffff' : '#101827';
+        const text = ensureContrast(style.text, card, 4.5, readableTextOn(card));
+        const muted = mutedOn(card); const border = light ? 'rgba(120,53,15,.18)' : 'rgba(255,255,255,.12)';
+        const titles: Record<string,string> = { category:'🏷️ Select Category', service:'Select Service', search:'Search services', notifications:'Notifications', verify:'Verify phone', withdraw:'Withdraw Commission' };
+        const rows = simSheet === 'category' ? [preview.category,'TikTok Followers [ Best Prices ]','TikTok Likes [ Non Drop ]','TikTok Comments']
+          : simSheet === 'service' ? [preview.service,'#6766 TikTok Followers','TikTok Likes — 1,000']
+          : simSheet === 'notifications' ? ['No notifications'] : simSheet === 'verify' ? ['Enter phone number','Send code']
+          : simSheet === 'withdraw' ? ['Full Name','Telebirr','Account / Phone Number','Amount (ETB)'] : [preview.service, preview.category];
+        return (
+          <div role="dialog" aria-label={`${simSheet} sheet preview`} style={{ position:'absolute', inset:0, zIndex:40, background:bg, color:ensureContrast(style.text,bg,4.5,readableTextOn(bg)), display:'flex', flexDirection:'column', borderRadius:24, overflow:'hidden' }}>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:16, borderBottom:`1px solid ${border}`, background:card, color:text }}>
+              <b>{titles[simSheet]}</b>
+              <button type="button" aria-label="Close sheet preview" onClick={() => setSimSheet(null)} style={{ background:'transparent', border:'none', color:text, fontSize:20, cursor:'pointer' }}>×</button>
+            </div>
+            <div style={{ padding:16 }}>
+              {(simSheet==='category'||simSheet==='service'||simSheet==='search') && <input readOnly placeholder={`Search ${simSheet==='category'?'categories':'services'}...`} style={{ width:'100%', boxSizing:'border-box', padding:'10px 14px', borderRadius:10, border:`1px solid ${border}`, background:light?'#ffffff':'rgba(255,255,255,.06)', color:text }} />}
+              <div style={{ color:muted, fontSize:12, fontWeight:700, textTransform:'uppercase', margin:'16px 0 8px' }}>{simSheet==='category'?'TikTok Categories':simSheet}</div>
+              {rows.map((r,i)=>(<div key={i} style={{ padding:'14px 4px', borderBottom:`1px solid ${border}`, color:text, fontWeight:500 }}>{r}</div>))}
+              <p style={{ color:muted, fontSize:12 }}>Draft {light?'light':'dark'} sheet preview. Publish applies these colors to the customer modal.</p>
+            </div>
+          </div>
+        );
+      })()}
 
       <InlineToolbar draft={draft} page={page} selection={selection} actions={actions}
         onClose={onClearSelection} />
 
-      <nav className="cz-tabbar" aria-label="Customer bottom tabs">
+      <nav className="cz-tabbar cz-customer" aria-label="Customer bottom tabs" style={{
+        background: visibleTabs.find(t => t.bgColor)?.bgColor || (isLightColor(style.bg || '#080d19') ? '#ffffff' : 'rgba(9,13,22,.92)'),
+        borderTop: `1px solid ${isLightColor(style.bg || '#080d19') ? 'rgba(120,53,15,.18)' : 'rgba(255,255,255,.08)'}`, backdropFilter: 'blur(16px)',
+        WebkitBackdropFilter: 'blur(16px)', paddingTop: 4,
+        minHeight: Math.max(0, ...visibleTabs.map(t => t.height || 0)) || undefined,
+        ['--brand-primary' as any]: draft.primary, ['--brand-secondary' as any]: draft.secondary,
+      }}>
         {visibleTabs.map(t => {
           const active = t.id === page;
           const selected = selection?.kind === 'tab' && selection.id === t.id;
-          const color = active ? (t.activeColor || draft.secondary) : (t.textColor || '#94a3b8');
+          const tabBg = t.bgColor || (isLightColor(style.bg || '#080d19') ? '#ffffff' : '#0d1526');
+          const color = ensureContrast(active ? (t.activeColor || draft.secondary) : (t.textColor || '#94a3b8'), tabBg, 4.5, '#94a3b8');
+          const base = CUSTOMER_TABS.find(x => x.id === t.id) || CUSTOMER_TABS[0];
+          const icon = CUSTOMER_TAB_ICONS[t.icon] || CUSTOMER_TABS.find(x => x.iconName === t.icon)?.icon || base.icon;
           return (
             <div key={t.id} role="button" tabIndex={0} onClick={() => onSelectTab(t.id)}
               onKeyDown={e => { if (e.key === 'Enter') onSelectTab(t.id); }}
               className={`cz-tab ${selected ? 'cz-tab--selected' : ''}`}
-              style={{
-                background: t.bgColor || '#0d1526', color,
-                fontSize: Math.min(t.font, 16), minHeight: Math.min(t.height, 80),
-                fontWeight: active ? 800 : 500,
-              }}
+              style={{ background: t.bgColor || undefined, color, position: 'relative',
+                fontSize: t.font && t.font !== 12 ? Math.round(11 * t.font / 12) : 11,
+                minHeight: t.height || undefined }}
               title={`${t.label} tab — tap to open and edit here`}>
-              <span style={{ color: t.iconColor || color, fontSize: Math.min(t.font + 6, 22), lineHeight: 1 }}>{GLYPHS[t.icon] || '•'}</span>
+              {active && <span style={{ position: 'absolute', top: -5, left: '50%', transform: 'translateX(-50%)',
+                width: 28, height: 3, borderRadius: 2, background: color, boxShadow: `0 0 8px ${color}` }} />}
+              <span className={`bottom-nav__icon ${active ? 'bottom-nav__item--active' : ''}`}
+                style={active ? { color, transform: 'scale(1.1)', filter: `drop-shadow(0 0 6px ${color})`, display: 'inline-flex' }
+                  : { color: ensureContrast(t.iconColor || '#64748b', tabBg, 3.5, '#64748b'), display: 'inline-flex' }}>{icon}</span>
               {selected
                 ? <EditableText value={t.label}
                     onCommit={v => actions.patchTab(t.id, x => { x.label = v.slice(0, 20) || x.label; })} />
@@ -1400,41 +1665,57 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
   );
 }
 
-function Field({ label, value, accent, onLabel }: {
-  label: string; value: string; accent?: boolean; onLabel?: (v: string) => void;
+function CustomerSection({ header, children, className }: {
+  header?: React.ReactNode; children: React.ReactNode; className?: string;
 }) {
   return (
-    <div style={{ textAlign: 'left', minWidth: 0 }}>
-      <div style={{ fontSize: '.82em', opacity: .7, marginBottom: 4, fontWeight: 700 }}>
-        {onLabel ? <EditableText value={label} onCommit={onLabel} /> : label}
-      </div>
-      <div style={{
-        padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,.06)',
-        border: '1px solid rgba(255,255,255,.1)', color: accent ? 'var(--blk-accent)' : undefined,
-      }}>{value}</div>
+    <div className={`cz-customer-section ${className || ''}`}>
+      {header != null && header !== '' && <div className="cz-customer-section__header">{header}</div>}
+      <div className="cz-customer-section__body">{children}</div>
     </div>
   );
 }
-function Row({ icon, title, sub, right, onTitle, onSub }: {
-  icon: string; title: string; sub?: string; right?: string;
+function CustomerCell({ title, subtitle, after, onTitle, onSubtitle }: {
+  title: React.ReactNode; subtitle?: React.ReactNode; after?: React.ReactNode;
+  onTitle?: (v: string) => void; onSubtitle?: (v: string) => void;
+}) {
+  return (
+    <div className="cz-customer-cell">
+      <span className="cz-customer-cell__main">
+        <span className="cz-customer-cell__title">
+          {onTitle && typeof title === 'string'
+            ? <EditableText value={title} onCommit={onTitle} /> : title}
+        </span>
+        {subtitle != null && subtitle !== '' && (
+          <span className="cz-customer-cell__subtitle">
+            {onSubtitle && typeof subtitle === 'string'
+              ? <EditableText value={subtitle} onCommit={onSubtitle} /> : subtitle}
+          </span>
+        )}
+      </span>
+      {after}
+    </div>
+  );
+}
+function Field({ label, value, onLabel }: {
+  label: string; value: string; accent?: boolean; onLabel?: (v: string) => void;
+}) {
+  return (
+    <div className="order-input-group">
+      <label>{onLabel ? <EditableText value={label} onCommit={onLabel} /> : label}</label>
+      <div className="order-custom-input cz-customer-input">{value}</div>
+    </div>
+  );
+}
+function Row({ title, sub, right, onTitle, onSub }: {
+  icon?: string; title: string; sub?: string; right?: string;
   onTitle?: (v: string) => void; onSub?: (v: string) => void;
 }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left' }}>
-      <span style={{ color: 'var(--blk-icon)', fontSize: '1.25em', width: 26, textAlign: 'center' }}>{icon}</span>
-      <span style={{ flex: 1, minWidth: 0 }}>
-        <b style={{ display: 'block', overflowWrap: 'anywhere' }}>
-          {onTitle ? <EditableText value={title} onCommit={onTitle} /> : title}
-        </b>
-        {(sub || onSub) && (
-          <small style={{ opacity: .7, display: 'block', overflowWrap: 'anywhere' }}>
-            {onSub ? <EditableText value={sub || ''} onCommit={onSub} /> : sub}
-          </small>
-        )}
-      </span>
-      {right && <b style={{ color: 'var(--blk-accent)' }}>{right}</b>}
-      <span style={{ opacity: .45 }}>›</span>
-    </div>
+    <CustomerSection header={onTitle ? <EditableText value={title} onCommit={onTitle} /> : title}>
+      <CustomerCell title={title} subtitle={sub} onSubtitle={onSub}
+        after={right ? <span style={{ color: 'var(--page-card-muted)', fontWeight: 700 }}>{right}</span> : undefined} />
+    </CustomerSection>
   );
 }
 
@@ -1448,240 +1729,368 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
   const c = draft.c;
   const primary = draft.primary;
   const secondary = draft.secondary;
-  const alignFlex = b.align === 'center' ? 'center' : b.align === 'right' ? 'flex-end' : 'flex-start';
+  const selectElement = (id: 'profileButton' | 'notifications' | 'search') =>
+    (e: React.SyntheticEvent) => { e.stopPropagation(); actions.onSelectElement?.(id); };
   switch (b.type) {
     case 'header':
       return (
-        <div className="cz-mock-header">
-          {preview.photoUrl
-            ? <img className="cz-mock-avatar" style={{ borderColor: primary, objectFit: 'cover' }} src={preview.photoUrl} alt="" />
-            : <span className="cz-mock-avatar" style={{ borderColor: primary }}>{(preview.name || RESELLER_INITIAL).slice(0, 1)}</span>}
-          <span className="cz-mock-header__info">
-            <b>{preview.name} <span style={{ color: primary }}>✓</span></b>
-            <small>{preview.balance.toFixed(2)} ETB</small>
-          </span>
+        <div className="global-header">
+          <div className="global-header__left">
+            <div className="global-header__avatar-wrapper">
+              <div className="global-header__avatar-shield" />
+              {preview.photoUrl
+                ? <img src={preview.photoUrl} alt="" width={48} height={48}
+                    style={{ borderRadius: '50%', objectFit: 'cover', border: `2px solid ${primary}` }} />
+                : <span style={{ width: 48, height: 48, borderRadius: '50%', display: 'inline-flex',
+                    alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 20,
+                    background: 'var(--page-card)', color: 'var(--page-card-text)', border: `2px solid ${primary}` }}>
+                    {(preview.name || RESELLER_INITIAL).slice(0, 1)}
+                  </span>}
+            </div>
+            <div className="global-header__info">
+              <div className="global-header__name-row">
+                <span className="global-header__name">{preview.name}</span>
+                <span className="global-header__verified-badge">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#080d19" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+                </span>
+              </div>
+              <div className="global-header__balance">{preview.balance.toFixed(2)} ETB</div>
+            </div>
+          </div>
           {c.profileButton.visible && (
-            <span className="cz-mock-profile-btn" style={{ borderColor: primary, color: primary }}
-              title="Tap text to rename profile button">
-              {GLYPHS[c.profileButton.icon] ? `${GLYPHS[c.profileButton.icon]} ` : ''}
+            <button type="button" className="global-header__add-funds-btn"
+              onClick={selectElement('profileButton')}
+              title="Add Funds button — tap to edit or delete">
+              {{ wallet: '💳 ', gift: '🎁 ', star: '★ ' }[c.profileButton.icon as string] || ''}
               <EditableText value={c.profileButton.label}
                 onCommit={v => actions.apply(d => { d.c.profileButton.label = v.slice(0, 24) || d.c.profileButton.label; })} />
-            </span>
+            </button>
           )}
-          {c.features.notifications && <span className="cz-mock-icon" style={{ color: 'var(--blk-icon)' }}>🔔</span>}
-          {c.features.search && <span className="cz-mock-icon" style={{ color: secondary }}>🔍</span>}
+          <div className="global-header__actions">
+            {c.features.notifications && (
+              <button type="button" className="global-header__action-btn" aria-label="Notifications"
+                title="Notification bell — tap to edit or delete" onClick={selectElement('notifications')}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                </svg>
+              </button>
+            )}
+            {c.features.search && (
+              <button type="button" className="global-header__action-btn global-header__action-btn--search" aria-label="Search"
+                title="Search icon — tap to edit or delete" onClick={selectElement('search')}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+              </button>
+            )}
+          </div>
         </div>
       );
-    case 'news':
+    case 'news': {
+      const newsText = b.text || c.news.text || `Welcome to ${RESELLER_NAME}`;
+      const isStatic = c.news.mode === 'static';
       return (
-        <div className="cz-mock-news" style={{ justifyContent: alignFlex }}>
-          <b style={{ color: b.colors.accent || secondary }}>
+        <div className={`news-ticker${isStatic ? ' news-ticker--static' : ' news-ticker--scrolling'}`}>
+          <span className="news-ticker__badge">
             <EditableText value={c.news.label || b.label}
               onCommit={v => actions.apply(d => { d.c.news.label = v.slice(0, 16) || 'NEWS'; })} />
-          </b>
-          <span className="cz-mock-news__text">
-            <EditableText value={b.text || c.news.text || `Welcome to ${RESELLER_NAME}`}
-              onCommit={v => actions.apply(d => { d.c.news.text = v.slice(0, 300); })} />
-            {c.news.mode === 'static' ? '' : ' ···'}
           </span>
+          <div className="news-ticker__text-wrapper">
+            {isStatic ? (
+              <span className="news-ticker__text news-ticker__text--static">
+                <EditableText multiline value={newsText}
+                  onCommit={v => actions.apply(d => { d.c.news.text = v.slice(0, 300); })} />
+              </span>
+            ) : (
+              <span className="news-ticker__track" style={{ animationDuration: `${Math.max(8, c.news.speed)}s` }}>
+                <span className="news-ticker__text">
+                  <EditableText value={newsText}
+                    onCommit={v => actions.apply(d => { d.c.news.text = v.slice(0, 300); })} />
+                </span>
+                <span className="news-ticker__text" aria-hidden="true">{newsText}</span>
+              </span>
+            )}
+          </div>
         </div>
       );
+    }
     case 'verify':
       return (
-        <div>
-          <div><EditableText multiline value={b.text || 'Verify your phone number to secure your account'} onCommit={editText} /></div>
-          <b style={{ color: 'var(--blk-accent)', display: 'inline-block', marginTop: 6 }}>Verify Now ›</b>
+        <div style={{ background: 'var(--page-card)', border: '1px solid var(--page-border)',
+          borderRadius: 18, padding: '20px 16px', margin: '12px 16px', display: 'flex',
+          flexDirection: 'column', gap: 14, alignItems: 'center', textAlign: 'center' }}>
+          <span style={{ fontSize: 13, color: 'var(--page-card-muted)', lineHeight: 1.4 }}>
+            <EditableText multiline value={b.text || 'Verify your phone number to unlock additional benefits and improve account security'} onCommit={editText} />
+          </span>
+          <button type="button" style={{ background: secondary, color: readableTextOn(secondary), border: 'none',
+            borderRadius: 24, padding: '10px 28px', fontWeight: 700, fontSize: 13, cursor: 'pointer',
+            boxShadow: `0 0 18px ${secondary}` }}>
+            <EditableText value={b.label || 'Verify Now'} onCommit={editLabel} />
+          </button>
         </div>
       );
     case 'socials':
       return (
-        <div className="cz-mock-socials">
+        <div className="platform-grid">
           {c.socials.filter(x => x.visible).map(x => {
             const selected = selection?.kind === 'social' && selection.id === x.id;
+            const bg = x.bgColor || (isLightColor(c.layout.pageStyles.order.bg || '#080d19') ? '#ffffff' : '#101827');
             return (
-            <span key={x.id} title={`${x.label} — tap to edit here`}
-              onClick={e => { e.stopPropagation(); onSelectSocial(x.id); }}
-              className={selected ? 'cz-mock-social cz-mock-social--selected' : 'cz-mock-social'}
-              style={{ color: x.textColor || undefined, background: x.bgColor || 'transparent' }}>
-              <span className="cz-mock-social__icon" style={{ color: x.iconColor || 'var(--blk-icon)' }}>
-                {GLYPHS[x.icon] || '•'}
-              </span>
-              {selected
-                ? <EditableText value={x.label}
-                    onCommit={v => actions.patchSocial(x.id, y => { y.label = v.slice(0, 24) || y.label; })} />
-                : <span className="cz-mock-social__label">{x.label}</span>}
-            </span>
+              <button type="button" key={x.id} data-cz-social={x.id} draggable
+                title={`${x.label} — drag to move, tap to edit or delete`}
+                onDragStart={e => { e.stopPropagation(); e.dataTransfer.setData('text/plain', `social:${x.id}`); }}
+                onDragOver={e => { e.preventDefault(); e.stopPropagation();
+                  const from = e.dataTransfer.getData('text/plain').replace(/^social:/, '');
+                  if (from && from !== x.id) actions.apply(d => {
+                    const list = d.c.socials; const a = list.findIndex(y => y.id === from);
+                    const b = list.findIndex(y => y.id === x.id);
+                    if (a >= 0 && b >= 0) { const [item] = list.splice(a, 1); list.splice(b, 0, item); }
+                  }); }}
+                onPointerDown={e => { if (!selected) return; e.stopPropagation();
+                  const moveFn = (ev: PointerEvent) => {
+                    const over = document.elementFromPoint(ev.clientX, ev.clientY)
+                      ?.closest?.('[data-cz-social]') as HTMLElement | null;
+                    const overId = over?.dataset.czSocial;
+                    if (overId && overId !== x.id) actions.apply(d => {
+                      const list = d.c.socials; const a = list.findIndex(y => y.id === x.id);
+                      const b = list.findIndex(y => y.id === overId);
+                      if (a >= 0 && b >= 0) { const [item] = list.splice(a, 1); list.splice(b, 0, item); }
+                    });
+                  };
+                  const upFn = () => { window.removeEventListener('pointermove', moveFn); window.removeEventListener('pointerup', upFn); };
+                  window.addEventListener('pointermove', moveFn); window.addEventListener('pointerup', upFn);
+                }}
+                onClick={e => { e.stopPropagation(); onSelectSocial(x.id); }}
+                className={`platform-card${x.bgColor ? ' platform-card--custom-bg' : ''}${x.iconColor ? ' platform-card--custom-icon' : ''}${selected ? ' cz-social--selected' : ''}`}
+                style={{ ['--social-bg' as any]: x.bgColor || undefined,
+                  ['--social-text' as any]: x.textColor ? ensureContrast(x.textColor, bg, 4.5) : undefined,
+                  ['--social-icon' as any]: x.iconColor ? ensureContrast(x.iconColor, bg, 3.5) : undefined }}>
+                <div className={`platform-card__icon-wrapper${x.bgColor ? ' platform-card__icon-wrapper--custom-bg' : ''}`}
+                  style={x.iconColor ? { color: ensureContrast(x.iconColor, bg, 3.5) } : undefined}>
+                  {PLATFORM_ICONS[x.icon] || PLATFORM_ICONS[x.id] || PLATFORM_ICONS.other}
+                </div>
+                {selected
+                  ? <EditableText value={x.label} className="platform-card__label"
+                      onCommit={v => actions.patchSocial(x.id, y => { y.label = v.slice(0, 24) || y.label; })} />
+                  : <span className={`platform-card__label${x.textColor ? ' platform-card__label--custom' : ''}`}>{x.label}</span>}
+              </button>
             );
           })}
-          {!c.socials.some(x => x.visible) && <span style={{ opacity: .6 }}>No social buttons visible</span>}
+          {!c.socials.some(x => x.visible) && <span style={{ color: 'var(--page-muted)' }}>No social buttons visible</span>}
         </div>
       );
     case 'category':
-      return <Field label={b.label} value={`${preview.category}  ▾`} onLabel={editLabel} />;
     case 'service':
       return (
-        <div style={{ display: 'grid', gap: 8 }}>
-          <Field label={b.label} value={`${preview.service}  ▾`} onLabel={editLabel} />
-          <small style={{ opacity: .65, textAlign: 'left' }}>Min 100 · Max 100,000 · Start: 0-1 hour</small>
-        </div>
+        <CustomerSection className="selection-section">
+          <CustomerCell
+            title={<span style={{ color: 'var(--block-text, var(--page-card-text))' }}>
+              <EditableText value={b.label || (b.type === 'category' ? 'Category' : 'Service')} onCommit={editLabel} />
+            </span>}
+            subtitle={<span className="selection-subtitle">
+              {b.type === 'category' ? preview.category : preview.service}
+            </span>}
+            after={<span style={{ color: primary, fontSize: 16, fontWeight: 'bold' }}>∨</span>} />
+        </CustomerSection>
       );
     case 'orderForm':
       return (
-        <div style={{ display: 'grid', gap: 10 }}>
+        <div className="inline-order-container">
+          <div className="order-details-card">
+            <div className="order-details-card__title">
+              <span className="order-details-card__id">#6766</span>{preview.service.replace(/^#\d+\s*/, '')}
+            </div>
+            <div className="order-details-card__row"><span>Min Order</span><span className="bold">100</span></div>
+            <div className="order-details-card__row"><span>Max Order</span><span className="bold">100,000</span></div>
+            <div className="order-details-card__row"><span>Price per 1000</span><span className="bold highlight">440.00 ETB</span></div>
+          </div>
           <Field label="Link" value="https://instagram.com/username" />
           <Field label="Quantity" value="1000" />
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span style={{ opacity: .7 }}>Charge</span>
-            <b style={{ color: 'var(--blk-accent)' }}>440.00 ETB</b>
+          <div className="order-total-card">
+            <span>Total Charge</span><span className="order-total-card__amount">440.00 ETB</span>
           </div>
-          <span style={{
-            display: 'block', textAlign: 'center', padding: '12px', borderRadius: 12,
-            background: primary, color: readableTextOn(primary), fontWeight: 900,
-          }}><EditableText value={b.label === 'Order form' ? 'Place Order' : b.label} onCommit={editLabel} /></span>
+          <button type="button" className="deposit-submit" style={{ background: secondary, color: readableTextOn(secondary) }}>
+            <EditableText value={b.label === 'Order form' ? 'Place Order' : b.label} onCommit={editLabel} />
+          </button>
         </div>
       );
     case 'topServices':
       return (
-        <div style={{ display: 'grid', gap: 8, textAlign: 'left' }}>
-          <b><EditableText value={b.label} onCommit={editLabel} /></b>
-          <Row icon="◎" title="Instagram Followers" sub="Real accounts" right="440 ETB" />
-          <Row icon="♪" title="TikTok Views" sub="Fast start" right="120 ETB" />
-        </div>
+        <CustomerSection header={<EditableText value={b.label} onCommit={editLabel} />}>
+          <CustomerCell title="#6766 TikTok Video Views" subtitle="Fast start" after={<b>440 ETB</b>} />
+          <CustomerCell title="Instagram Followers" subtitle="Real accounts" after={<b>120 ETB</b>} />
+        </CustomerSection>
       );
     case 'filters':
       return (
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: alignFlex }}>
-          {['All', 'Pending', 'In progress', 'Completed', 'Cancelled'].map((f, i) => (
-            <span key={f} style={{
-              padding: '6px 11px', borderRadius: 999, fontSize: '.85em', fontWeight: i === 0 ? 800 : 500,
-              background: i === 0 ? (b.colors.accent || secondary) : 'rgba(255,255,255,.07)',
-              color: i === 0 ? readableTextOn(b.colors.accent || secondary) : undefined,
-            }}>{f}</span>
-          ))}
-        </div>
-      );
-    case 'search':
-      return <Field label={b.label} value="🔍 Search by order ID or link…" onLabel={editLabel} />;
-    case 'orders':
-      return (
-        <div style={{ display: 'grid', gap: 10, textAlign: 'left' }}>
-          {preview.orders.map(o => ({ ...o, color: /complete/i.test(o.status) ? '#22c55e' : /cancel/i.test(o.status) ? '#ef4444' : secondary })).map(o => (
-            <div key={o.id} style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,.045)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                <b>{o.id}</b><span style={{ color: o.color, fontWeight: 700, fontSize: '.85em' }}>{o.status}</span>
-              </div>
-              <div style={{ opacity: .85, marginTop: 2 }}>{o.name}</div>
-              <small style={{ opacity: .65 }}>{o.charge && <>Charge <b style={{ color: 'var(--blk-accent)' }}>{o.charge}</b> · </>}{o.date}</small>
-            </div>
-          ))}
-        </div>
-      );
-    case 'balance':
-      return (
-        <div style={{ textAlign: b.align }}>
-          <small style={{ opacity: .7, letterSpacing: '.06em' }}><EditableText value={b.label} onCommit={editLabel} /></small>
-          <div style={{ fontSize: '1.55em', fontWeight: 900, color: b.colors.accent || primary }}>{preview.balance.toFixed(2)} ETB</div>
-          <small style={{ opacity: .65 }}>Available for orders</small>
-        </div>
-      );
-    case 'amount':
-      return (
-        <div style={{ display: 'grid', gap: 10 }}>
-          <Field label={b.label} value="500 ETB" accent onLabel={editLabel} />
-          <div style={{ display: 'flex', gap: 6, justifyContent: alignFlex }}>
-            {['100', '250', '500', '1000'].map((a, i) => (
-              <span key={a} style={{
-                padding: '6px 12px', borderRadius: 999, fontWeight: 700,
-                background: i === 2 ? primary : 'rgba(255,255,255,.07)',
-                color: i === 2 ? readableTextOn(primary) : undefined,
-              }}>{a}</span>
+        <div className="history-filter-row">
+          <div className="filter-row">
+            {['All', 'Pending', 'In progress', 'Completed', 'Partial', 'Cancelled'].map((f, i) => (
+              <button type="button" key={f} className={`filter-pill${i === 0 ? ' filter-pill--active' : ''}`}>{f}</button>
             ))}
           </div>
         </div>
       );
+    case 'search':
+      return <div className="history-search cz-customer-input">Search by order ID or link…</div>;
+    case 'orders':
+      return (
+        <div className="history-table-wrapper">
+          <table className="history-table-new">
+            <thead><tr><th>ID</th><th>SERVICE</th><th className="col-center">QTY</th><th className="col-center">CHARGE</th></tr></thead>
+            <tbody>
+              {preview.orders.map(o => (
+                <tr key={o.id}>
+                  <td className="col-id"><span className="order-id-text">{o.id}</span>
+                    <span className={`status-badge status-${o.status.toLowerCase()}`}>{o.status.toUpperCase()}</span></td>
+                  <td className="col-service"><div className="service-name-text">{o.name}</div></td>
+                  <td className="col-center">100</td>
+                  <td className="col-charge"><div className="charge-amount">{o.charge || '44.0000'}</div><div className="charge-currency">ETB</div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    case 'balance':
+      return (
+        <div className="deposit-hero deposit-hero--dark">
+          <div className="deposit-hero__label"><EditableText value={b.label || 'Current Balance'} onCommit={editLabel} /></div>
+          <div className="deposit-hero__amount">{preview.balance.toFixed(2)}<span className="deposit-hero__currency">ETB</span></div>
+        </div>
+      );
+    case 'amount':
+      return (
+        <>
+          <div className="primora-section-header"><EditableText value={b.label || 'AMOUNT TO ADD'} onCommit={editLabel} /></div>
+          <div className="deposit-input-group">
+            <span className="deposit-input-group__prefix">ETB</span>
+            <div className="deposit-input-group__input">500</div>
+          </div>
+          <div className="preset-grid">
+            {['100', '250', '500', '1000'].map(a => (
+              <button type="button" key={a} className={`preset-btn${a === '500' ? ' preset-btn--active' : ''}`}>{a}</button>
+            ))}
+          </div>
+        </>
+      );
     case 'methods':
       return (
-        <div style={{ display: 'grid', gap: 8, textAlign: 'left' }}>
-          <b><EditableText value={b.label} onCommit={editLabel} /></b>
-          {['Chapa', 'Telebirr', 'CBE Birr'].map((m, i) => (
-            <div key={m} style={{
-              display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 10,
-              background: 'rgba(255,255,255,.05)',
-              border: `1px solid ${i === 0 ? (b.colors.accent || secondary) : 'rgba(255,255,255,.08)'}`,
-            }}>
-              <span style={{ color: 'var(--blk-icon)' }}>{i === 0 ? '◉' : '○'}</span><b>{m}</b>
-            </div>
-          ))}
-        </div>
+        <>
+          <div className="primora-section-header"><EditableText value={b.label || 'Payment Methods'} onCommit={editLabel} /></div>
+          <div className="deposit-limits" role="note">Minimum 10 ETB · Maximum 100,000 ETB</div>
+          <div className="deposit-secured"><span className="deposit-secured__lock">🔒</span> Secured by Chapa</div>
+        </>
       );
     case 'depositButton':
       return (
-        <span style={{
-          display: 'block', textAlign: 'center', padding: '13px', borderRadius: Math.max(8, b.radius),
-          background: b.colors.bg || primary, color: b.colors.text || readableTextOn(b.colors.bg || primary),
-          fontWeight: 900,
-        }}><EditableText value={b.text || (b.label === 'Deposit button' ? 'Deposit 500 ETB' : b.label)} onCommit={editText} /></span>
+        <button type="button" className="deposit-submit" style={{ background: b.colors.bg || secondary,
+          color: b.colors.text || readableTextOn(b.colors.bg || secondary) }}>
+          <EditableText value={b.text || (b.label === 'Deposit button' ? 'Deposit 500 ETB' : b.label)} onCommit={editText} />
+        </button>
       );
     case 'depositStatus':
-      return <Row icon="◷" title={b.label} sub="Last deposit completed · 500.00 ETB" right="✓" onTitle={editLabel} />;
+      return <Row title={b.label} sub="Last deposit completed · 500.00 ETB" right="✓" onTitle={editLabel} />;
     case 'depositHistory':
       return (
-        <div style={{ display: 'grid', gap: 8, textAlign: 'left' }}>
-          <b><EditableText value={b.label} onCommit={editLabel} /></b>
+        <>
+          <div className="primora-section-header"><EditableText value={b.label || 'Recent Deposits'} onCommit={editLabel} /></div>
           {preview.deposits.map((d, i) => (
-            <Row key={i} icon="▭" title={`${d.amount} · ${d.method}`} sub={d.date} right={d.status} />
+            <div className="deposit-list-item" key={i}>
+              <div className="deposit-list-item__left">
+                <span className={`deposit-list-item__amount deposit-list-item__amount--${d.status.toLowerCase()}`}>{d.amount}</span>
+              </div>
+              <div className="deposit-list-item__right">
+                <span className="deposit-list-item__date">{d.date}</span>
+                <span className={`deposit-list-item__status deposit-list-item__status--${d.status.toLowerCase()}`}>{d.status}</span>
+              </div>
+            </div>
           ))}
-        </div>
+        </>
       );
-    case 'userId':
-      return <Row icon="👤" title={b.label} sub={`#${preview.tgId}`} right="Copy" onTitle={editLabel} />;
+    case 'userId': {
+      const compact = (b.height > 0 && b.height <= 72) || b.font < 14 || b.padding <= 4 && b.height > 0;
+      return compact ? (
+        <div className="cz-userid-compact" style={{ margin: '0 16px', display: 'flex', alignItems: 'center',
+          justifyContent: 'space-between', gap: 8, height: '100%', minHeight: 0, boxSizing: 'border-box',
+          padding: `${Math.min(b.padding || 6, 8)}px 12px`, background: 'var(--page-card)',
+          border: '1px solid var(--page-border)', borderRadius: b.radius || 12, color: 'var(--page-card-text)' }}>
+          <span><EditableText value={b.label || 'User ID'} onCommit={editLabel} /></span>
+          <b style={{ color: 'var(--page-card-muted)' }}>#{preview.tgId} ⧉</b>
+        </div>
+      ) : (
+        <CustomerSection header={<EditableText value={b.label || 'User ID'} onCommit={editLabel} />}>
+          <CustomerCell title="Your User ID"
+            after={<span style={{ color: 'var(--page-card-muted)', fontWeight: 'bold' }}>#{preview.tgId} ⧉</span>} />
+        </CustomerSection>
+      );
+    }
     case 'invite':
       return (
-        <Row icon="🎁" title={c.invite.label || b.label}
-          sub={b.text || c.invite.rewardText || `Your code: ${preview.inviteCode} · Share with friends`}
-          onTitle={v => actions.apply(d => { d.c.invite.label = v.slice(0, 40) || d.c.invite.label; })}
-          onSub={v => actions.apply(d => { d.c.invite.rewardText = v.slice(0, 200); })} />
+        <CustomerSection header="Affiliate Program">
+          <div style={{ padding: '24px 16px', textAlign: 'center', background: 'var(--page-card)' }}>
+            <div style={{ fontSize: 16, fontWeight: 'bold', color: 'var(--page-card-text)', marginBottom: 8 }}>
+              <EditableText value={c.invite.label || b.label}
+                onCommit={v => actions.apply(d => { d.c.invite.label = v.slice(0, 40) || d.c.invite.label; })} />
+            </div>
+            <div style={{ fontSize: 13, color: 'var(--page-card-muted)', lineHeight: 1.5 }}>
+              <EditableText multiline value={b.text || c.invite.rewardText || `Your code: ${preview.inviteCode} · Share with friends and earn commission`}
+                onCommit={v => actions.apply(d => { d.c.invite.rewardText = v.slice(0, 200); })} />
+            </div>
+          </div>
+        </CustomerSection>
       );
     case 'referralEarnings':
-      return <Row icon="💵" title={b.label} sub="From invited friends" right="1,240 ETB" onTitle={editLabel} />;
+      return <Row title={b.label} sub="From invited friends" right="1,240 ETB" onTitle={editLabel} />;
     case 'promote':
-      return <Row icon="📢" title={b.label} sub={b.text || 'Share your link and earn'} onTitle={editLabel} onSub={editText} />;
+      return <Row title={b.label} sub={b.text || 'Join our channel for updates'} onTitle={editLabel} onSub={editText} />;
     case 'contact':
-      return <Row icon="💬" title={b.label} sub={b.text || 'Support on Telegram'} onTitle={editLabel} onSub={editText} />;
+      return <Row title={b.label} sub={b.text || 'Support on Telegram'} onTitle={editLabel} onSub={editText} />;
     case 'terms':
-      return <Row icon="📄" title={b.label} sub={b.text || 'Read the rules'} onTitle={editLabel} onSub={editText} />;
+      return <Row title={b.label} sub={b.text || 'Read the rules'} onTitle={editLabel} onSub={editText} />;
     case 'withdraw':
-      return <Row icon="💸" title={b.label} sub="Commission to Telebirr / CBE / M-Pesa" onTitle={editLabel} />;
+      return <Row title={b.label} sub="Withdrawable commission: 1,240.00 ETB" onTitle={editLabel} />;
     case 'settings':
-      return <Row icon="⚙️" title={b.label} onTitle={editLabel} />;
+      return <Row title={b.label} sub="Telegram theme colors" onTitle={editLabel} />;
     case 'theme':
-      return <Row icon="🌙" title={b.label} sub="Dark" onTitle={editLabel} />;
+      return <Row title={b.label} sub={`${draft.editingMode === 'dark' ? 'Dark' : 'Light'} · Auto (Telegram/device)`} onTitle={editLabel} />;
     case 'language':
-      return <Row icon="🌐" title={b.label} sub="English" onTitle={editLabel} />;
+      return <Row title={b.label} sub="English" onTitle={editLabel} />;
     case 'logout':
-      return <Row icon="🚪" title={b.label} onTitle={editLabel} />;
+      return <Row title={b.label} sub="Close the app" onTitle={editLabel} />;
     case 'text':
-      return <div style={{ whiteSpace: 'pre-wrap' }}><EditableText multiline value={b.text || b.label} onCommit={editText} /></div>;
+      return (
+        <div style={{ margin: '0 16px', color: 'var(--page-text)' }}>
+          {b.label && <div style={{ fontSize: 16, fontWeight: 700, marginBottom: b.text ? 6 : 0 }}>
+            <EditableText value={b.label} onCommit={editLabel} /></div>}
+          <div style={{ fontSize: 14, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+            <EditableText multiline value={b.text || ''} onCommit={editText} /></div>
+        </div>
+      );
     case 'button':
       return (
-        <span style={{
-          display: 'inline-block', padding: '11px 22px', borderRadius: 999, fontWeight: 900,
-          background: b.colors.bg || primary, color: b.colors.text || readableTextOn(b.colors.bg || primary),
-        }}><EditableText value={b.text || b.label} onCommit={editText} /></span>
+        <button type="button" style={{ margin: '0 16px', width: 'calc(100% - 32px)', display: 'block',
+          padding: '14px 16px', borderRadius: b.radius || 12, border: 'none',
+          background: b.colors.bg || b.colors.accent || secondary,
+          color: b.colors.text || readableTextOn(b.colors.bg || b.colors.accent || secondary),
+          fontSize: 15, fontWeight: 700 }}>
+          <EditableText value={b.text || b.label} onCommit={editText} />
+        </button>
       );
     case 'banner':
       return (
-        <div style={{
-          padding: '6px 4px', borderRadius: Math.max(0, b.radius - 4),
-          background: b.colors.bg ? 'transparent' : `linear-gradient(135deg, ${primary}, ${secondary})`,
-          color: b.colors.text || readableTextOn(primary), fontWeight: 900,
-        }}><EditableText multiline value={b.text || b.label} onCommit={editText} /></div>
+        <div style={{ margin: '0 16px', padding: '16px', borderRadius: b.radius || 16,
+          background: b.colors.bg || `linear-gradient(135deg, ${primary}, ${secondary})`,
+          color: b.colors.text || readableTextOn(primary), fontWeight: 900, textAlign: 'center' }}>
+          <EditableText multiline value={b.text || b.label} onCommit={editText} />
+        </div>
       );
     case 'spacer':
-      return <div style={{ minHeight: Math.max(8, b.height || 24) }} aria-label="Spacer" />;
+      return <div style={{ height: b.height || 24 }} aria-label="Spacer" />;
     case 'divider':
-      return <div style={{ borderTop: `2px solid ${b.colors.border || b.colors.accent || 'rgba(255,255,255,.18)'}` }} />;
+      return <hr style={{ margin: '0 16px', border: 'none',
+        borderTop: `1px solid ${b.colors.border || b.colors.accent || 'var(--page-border)'}` }} />;
     default:
-      return <div><EditableText multiline value={b.text || b.label} onCommit={editText} /></div>;
+      return <div style={{ margin: '0 16px' }}><EditableText multiline value={b.text || b.label} onCommit={editText} /></div>;
   }
 }
