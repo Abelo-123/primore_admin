@@ -10,7 +10,7 @@
 // No pink / violet anywhere in these presets.
 import {
   DEFAULT_CUSTOMIZATION, FUNCTIONAL_BLOCKS, PAGE_IDS, isCustomBlock, makeBlock,
-  type AppCustomization, type LayoutBlock, type PageId,
+  type AppCustomization, type LayoutBlock, type PageId, type ShapeCustom, type HistoryTemplate,
 } from './customization';
 import { readableTextOn } from './brandTheme';
 
@@ -46,6 +46,8 @@ export interface CustomizationTemplate {
   pageOrders: Partial<Record<PageId, string[]>>;
   /** Functional block types hidden per page; everything else is shown. */
   hidden: Partial<Record<PageId, string[]>>;
+  shapes?: ShapeCustom;
+  historyTemplate?: HistoryTemplate;
 }
 
 const ALL_SOCIALS = ['top', 'youtube', 'tiktok', 'telegram', 'facebook', 'instagram', 'twitter', 'other'];
@@ -269,6 +271,49 @@ CUSTOMIZATION_TEMPLATES.push(
     social: { bg: '#ffffff', text: '#111827', icon: '#475569' } },
 );
 
+
+export interface ShapeTemplate { id:string; name:string; description:string; shapes:ShapeCustom }
+export const SHAPE_TEMPLATES: ShapeTemplate[] = [
+  {id:'classic-circles',name:'Classic Circles',description:'Circle social/header, pill tabs/buttons, rounded cards.',shapes:{social:'circle',header:'circle',tab:'pill',button:'pill',card:'rounded'}},
+  {id:'hex-tech',name:'Hex Tech',description:'Hexagon social/header/tab, squircle buttons/cards.',shapes:{social:'hexagon',header:'hexagon',tab:'hexagon',button:'squircle',card:'squircle'}},
+  {id:'square-grid',name:'Square Grid',description:'Sharp square icons, tabs, buttons and cards.',shapes:{social:'square',header:'square',tab:'square',button:'square',card:'square'}},
+  {id:'soft-rounded',name:'Soft Rounded',description:'Rounded square everywhere, friendly cards.',shapes:{social:'rounded',header:'rounded',tab:'rounded',button:'rounded',card:'rounded'}},
+  {id:'pill-flow',name:'Pill Flow',description:'Pill social/header/tab/buttons, arch cards.',shapes:{social:'pill',header:'pill',tab:'pill',button:'pill',card:'arch'}},
+  {id:'diamond-royal',name:'Diamond Royal',description:'Diamond social/header/tab, pill buttons, arch cards.',shapes:{social:'diamond',header:'diamond',tab:'diamond',button:'pill',card:'arch'}},
+  {id:'squircle-modern',name:'Squircle Modern',description:'Modern squircle icons, tabs, buttons and cards.',shapes:{social:'squircle',header:'squircle',tab:'squircle',button:'squircle',card:'squircle'}},
+  {id:'blob-playful',name:'Blob Playful',description:'Organic blob icons/buttons, rounded cards.',shapes:{social:'blob',header:'blob',tab:'blob',button:'blob',card:'rounded'}},
+  {id:'arch-elegant',name:'Arch Elegant',description:'Arch social/header/cards, pill tabs/buttons.',shapes:{social:'arch',header:'arch',tab:'pill',button:'pill',card:'arch'}},
+  {id:'mixed-market',name:'Mixed Market',description:'Hex social, circle header, pill tab/button, squircle cards.',shapes:{social:'hexagon',header:'circle',tab:'pill',button:'pill',card:'squircle'}},
+];
+export interface HistoryTemplateMeta { id:HistoryTemplate; name:string; description:string }
+export const HISTORY_TEMPLATE_GALLERY: HistoryTemplateMeta[] = [
+  {id:'table',name:'Classic Table',description:'Full order table with qty, start, remains, charge, date.'},
+  {id:'classic',name:'Classic List',description:'Clean full-width order rows.'},
+  {id:'cards',name:'Order Cards',description:'Separate card for every order.'},
+  {id:'compact',name:'Compact Rows',description:'Dense rows, many orders on one screen.'},
+  {id:'timeline',name:'Timeline',description:'Orders on a vertical timeline.'},
+  {id:'chips',name:'Status Chips',description:'Cards with big status chips.'},
+  {id:'grouped',name:'Grouped by Date',description:'Orders grouped under each date.'},
+  {id:'grid',name:'Two-column Grid',description:'Order cards in a grid.'},
+  {id:'minimal',name:'Minimal',description:'No card boxes, simple divider rows.'},
+  {id:'detailed',name:'Detailed',description:'Large cards with all order details.'},
+];
+const TEMPLATE_STYLE_MAP: Record<string,{shapes:ShapeCustom;historyTemplate:HistoryTemplate}> = {
+  'primora-gold-classic':{shapes:SHAPE_TEMPLATES[0].shapes,historyTemplate:'table'},
+  'ocean-depth':{shapes:SHAPE_TEMPLATES[6].shapes,historyTemplate:'cards'},
+  'emerald-market':{shapes:SHAPE_TEMPLATES[9].shapes,historyTemplate:'grouped'},
+  'sunset-amber':{shapes:SHAPE_TEMPLATES[4].shapes,historyTemplate:'timeline'},
+  'crimson-counter':{shapes:SHAPE_TEMPLATES[2].shapes,historyTemplate:'compact'},
+  'mono-silver-minimal':{shapes:SHAPE_TEMPLATES[3].shapes,historyTemplate:'minimal'},
+  'royal-teal-bold':{shapes:SHAPE_TEMPLATES[5].shapes,historyTemplate:'detailed'},
+  'sandstone-light':{shapes:SHAPE_TEMPLATES[8].shapes,historyTemplate:'classic'},
+  'ocean-light':{shapes:SHAPE_TEMPLATES[1].shapes,historyTemplate:'chips'},
+  'emerald-light':{shapes:SHAPE_TEMPLATES[7].shapes,historyTemplate:'grid'},
+  'rose-light':{shapes:SHAPE_TEMPLATES[8].shapes,historyTemplate:'cards'},
+  'mono-light':{shapes:SHAPE_TEMPLATES[3].shapes,historyTemplate:'minimal'},
+};
+
+CUSTOMIZATION_TEMPLATES.forEach(t => { const m=TEMPLATE_STYLE_MAP[t.id]; if(m){t.shapes=structuredClone(m.shapes);t.historyTemplate=m.historyTemplate;} });
 const CARD_TYPES = new Set([
   'verify', 'category', 'service', 'orderForm', 'topServices', 'filters', 'search', 'orders',
   'balance', 'amount', 'methods', 'depositStatus', 'depositHistory', 'userId', 'invite',
@@ -369,6 +414,9 @@ export function applyCustomizationTemplate(
     icon: t.profileButton.icon,
   };
   c.invite = { ...c.invite, enabled: t.inviteEnabled };
+  const styleMap = TEMPLATE_STYLE_MAP[t.id];
+  c.shapes = structuredClone(t.shapes || styleMap?.shapes || c.shapes);
+  c.historyTemplate = t.historyTemplate || styleMap?.historyTemplate || c.historyTemplate;
   c.features = { ...DEFAULT_CUSTOMIZATION.features, ...t.features, deposit: true };
 
   return { c, primary: t.primary, secondary: t.secondary };
