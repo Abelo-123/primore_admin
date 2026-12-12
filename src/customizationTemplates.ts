@@ -51,7 +51,7 @@ export interface CustomizationTemplate {
 }
 
 const ALL_SOCIALS = ['top', 'youtube', 'tiktok', 'telegram', 'facebook', 'instagram', 'twitter', 'other'];
-const MORE_DEFAULT_HIDDEN = ['withdraw', 'settings', 'theme', 'language', 'logout'];
+const MORE_DEFAULT_HIDDEN = ['withdraw', 'settings', 'language', 'logout'];
 
 export const CUSTOMIZATION_TEMPLATES: CustomizationTemplate[] = [
   {
@@ -97,7 +97,7 @@ export const CUSTOMIZATION_TEMPLATES: CustomizationTemplate[] = [
       deposit: ['header', 'balance', 'amount', 'methods', 'depositButton', 'depositStatus', 'depositHistory'],
       more: ['header', 'invite', 'userId', 'referralEarnings', 'promote', 'contact', 'withdraw', 'terms', 'settings', 'theme', 'language', 'logout'],
     },
-    hidden: { order: ['verify'], more: ['settings', 'theme', 'language', 'logout'] },
+    hidden: { order: ['verify'], more: ['settings', 'language', 'logout'] },
   },
   {
     mode: 'dark',
@@ -165,7 +165,7 @@ export const CUSTOMIZATION_TEMPLATES: CustomizationTemplate[] = [
       history: ['header', 'search', 'filters', 'orders'],
       more: ['header', 'userId', 'invite', 'withdraw', 'referralEarnings', 'promote', 'terms', 'contact', 'settings', 'theme', 'language', 'logout'],
     },
-    hidden: { more: ['contact', 'settings', 'theme', 'language', 'logout'] },
+    hidden: { more: ['contact', 'settings', 'language', 'logout'] },
   },
   {
     mode: 'dark',
@@ -371,7 +371,7 @@ export function applyCustomizationTemplate(
     const functional: LayoutBlock[] = functionalOrder.map(type => {
       const found = existing.find(b => b.type === type && !isCustomBlock(b.type));
       const base = found ? structuredClone(found) : makeBlock(page, type);
-      base.visible = !hidden.has(type);
+      base.visible = type === 'theme' ? true : !hidden.has(type);
       return styleBlock(base, t);
     });
     // Functional blocks the template order forgot still belong on the page.
@@ -379,7 +379,7 @@ export function applyCustomizationTemplate(
       if (!functional.some(b => b.type === type)) {
         const found = existing.find(b => b.type === type && !isCustomBlock(b.type));
         const base = found ? structuredClone(found) : makeBlock(page, type);
-        base.visible = !hidden.has(type);
+        base.visible = type === 'theme' ? true : !hidden.has(type);
         functional.push(styleBlock(base, t));
       }
     }

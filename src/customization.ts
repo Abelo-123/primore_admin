@@ -195,7 +195,7 @@ export function makeBlock(page: PageId, type: string, label?: string): LayoutBlo
 function defaultBlocks(page: PageId, hidden: string[] = []): LayoutBlock[] {
   return FUNCTIONAL_BLOCKS[page].map(({ type, label }) => {
     const b = makeBlock(page, type, label);
-    if (hidden.includes(type)) b.visible = false;
+    if (hidden.includes(type) && type !== 'theme') b.visible = false;
     return b;
   });
 }
@@ -290,7 +290,8 @@ function normalizeBlock(raw: any, page: PageId): LayoutBlock | null {
     label: String(raw.label || base.label).slice(0, 60),
     text: String(raw.text ?? base.text).slice(0, 500),
     url: String(raw.url || '').slice(0, 500),
-    visible: raw.visible !== false,
+    // Theme always stays visible so customers can switch Light/Black.
+    visible: type === 'theme' ? true : raw.visible !== false,
     width: clamp(raw.width, 40, 100, 100),
     height: clamp(raw.height, 0, 400, base.height),
     font: fontPercentToPx(raw.font, 14),
@@ -349,6 +350,12 @@ function normalizeLayout(input: any, legacy: Omit<AppCustomization, 'layout' | '
         if (!block || seen.has(block.id)) continue;
         seen.add(block.id);
         out.push(block);
+      }
+      // Restore Theme if an old draft/template omitted it entirely.
+      if (page === 'more' && !out.some(b => b.type === 'theme')) {
+        const theme = makeBlock('more', 'theme', 'Theme');
+        const languageAt = out.findIndex(b => b.type === 'language');
+        if (languageAt >= 0) out.splice(languageAt, 0, theme); else out.push(theme);
       }
       layout.pages[page] = out;
     }

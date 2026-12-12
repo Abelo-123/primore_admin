@@ -1049,3 +1049,12 @@
 .cz-customer .news-ticker--minimal{background:transparent!important;border:none!important;box-shadow:none!important;justify-content:center;text-align:center;padding:4px 16px!important}
 .cz-customer .news-ticker--minimal .news-ticker__text{font-size:13px!important;opacity:.92}
 .cz-customer .news-ticker--disabled{opacity:.55;border-style:dashed!important}
+
+/* Always-visible Light/Black theme choice in More (exact admin simulation) */
+.cz-customer .theme-mode-card{margin:0 16px;box-sizing:border-box;max-width:calc(100% - 32px);padding:14px;background:var(--block-bg,var(--page-card,#101827));border:1px solid var(--block-border,var(--page-border,rgba(255,255,255,.12)));border-radius:var(--block-radius,16px);color:var(--block-text,var(--page-card-text,#fff))}
+.cz-customer .theme-mode-card__head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;font-size:16px;font-weight:750}
+.cz-customer .theme-mode-card__head small{color:var(--page-card-muted,#94a3b8);font-size:12px;font-weight:650;white-space:nowrap}
+.cz-customer .theme-mode-segmented{display:grid;grid-template-columns:1.25fr .8fr .8fr;gap:4px;padding:4px;border:1px solid var(--page-border,rgba(255,255,255,.12));border-radius:999px;background:var(--page-bg,#080d19)}
+.cz-customer .theme-mode-segmented__btn{min-width:0;min-height:44px;padding:8px 6px;border:0;border-radius:999px;background:transparent;color:var(--page-card-muted,#94a3b8);font:inherit;font-size:13px;font-weight:750;line-height:1.15;cursor:pointer}
+.cz-customer .theme-mode-segmented__btn--active{background:var(--brand-secondary,#00f5d4);color:var(--brand-secondary-text,#080d19);box-shadow:0 2px 10px rgba(0,0,0,.18)}
+.cz-customer .theme-mode-card__hint{margin:10px 2px 0;color:var(--page-card-muted,#94a3b8);font-size:12px;line-height:1.4}
