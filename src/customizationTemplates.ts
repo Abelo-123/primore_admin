@@ -15,6 +15,7 @@ import {
 import { readableTextOn } from './brandTheme';
 
 export interface CustomizationTemplate {
+  mode: 'dark' | 'light';
   id: string;
   name: string;
   description: string;
@@ -52,12 +53,13 @@ const MORE_DEFAULT_HIDDEN = ['withdraw', 'settings', 'theme', 'language', 'logou
 
 export const CUSTOMIZATION_TEMPLATES: CustomizationTemplate[] = [
   {
+    mode: 'dark',
     id: 'primora-gold-classic',
     name: 'Primora Gold Classic',
     description: 'Gold and mint on deep navy. The original Primora look, standard spacing.',
     primary: '#ffd700', secondary: '#00f5d4',
     pageBg: '#080d19', pageText: '#ffffff', cardBg: '#101827', cardText: '#ffffff', border: '#2a3650',
-    radius: 14, font: 14, padding: 12, margin: 0, pagePadding: 0, gap: 0,
+    radius: 14, font: 14, padding: 12, margin: 0, pagePadding: 0, gap: 8,
     tab: { bg: '#0d1526', text: '#94a3b8', active: '#00f5d4', icon: '#00f5d4', font: 12, height: 64 },
     tabOrder: ['order', 'history', 'deposit', 'more'],
     social: { bg: '#101827', text: '#ffffff', icon: '#00f5d4' },
@@ -73,12 +75,13 @@ export const CUSTOMIZATION_TEMPLATES: CustomizationTemplate[] = [
     hidden: { order: ['topServices'], more: MORE_DEFAULT_HIDDEN },
   },
   {
+    mode: 'dark',
     id: 'ocean-depth',
     name: 'Ocean Depth',
     description: 'Sky blue and teal, roomy rounded cards, socials and top services up front.',
     primary: '#38bdf8', secondary: '#2dd4bf',
     pageBg: '#04121f', pageText: '#e0f2fe', cardBg: '#0a2438', cardText: '#e0f2fe', border: '#164e63',
-    radius: 18, font: 14, padding: 14, margin: 4, pagePadding: 12, gap: 10,
+    radius: 18, font: 14, padding: 14, margin: 4, pagePadding: 0, gap: 8,
     tab: { bg: '#062033', text: '#7dd3fc', active: '#2dd4bf', icon: '#38bdf8', font: 12, height: 68 },
     tabOrder: ['order', 'deposit', 'history', 'more'],
     social: { bg: '#0a2438', text: '#e0f2fe', icon: '#2dd4bf' },
@@ -88,19 +91,20 @@ export const CUSTOMIZATION_TEMPLATES: CustomizationTemplate[] = [
     inviteEnabled: true,
     features: { verifyPhone: false, search: true, notifications: true, categories: true, topServices: true, historyFilters: true, withdraw: true, support: true, holidayPromo: true },
     pageOrders: {
-      order: ['header', 'socials', 'news', 'topServices', 'category', 'service', 'orderForm', 'verify'],
+      order: ['header', 'news', 'verify', 'socials', 'category', 'service', 'orderForm', 'topServices'],
       deposit: ['header', 'balance', 'amount', 'methods', 'depositButton', 'depositStatus', 'depositHistory'],
       more: ['header', 'invite', 'userId', 'referralEarnings', 'promote', 'contact', 'withdraw', 'terms', 'settings', 'theme', 'language', 'logout'],
     },
     hidden: { order: ['verify'], more: ['settings', 'theme', 'language', 'logout'] },
   },
   {
+    mode: 'dark',
     id: 'emerald-market',
     name: 'Emerald Market',
     description: 'Green and yellow on dark green, larger text, order form first after header.',
     primary: '#22c55e', secondary: '#facc15',
     pageBg: '#06150c', pageText: '#ecfdf5', cardBg: '#0c2417', cardText: '#ecfdf5', border: '#14532d',
-    radius: 12, font: 15, padding: 13, margin: 3, pagePadding: 10, gap: 8,
+    radius: 12, font: 15, padding: 13, margin: 3, pagePadding: 0, gap: 8,
     tab: { bg: '#0a2013', text: '#86efac', active: '#facc15', icon: '#22c55e', font: 13, height: 66 },
     tabOrder: ['order', 'history', 'deposit', 'more'],
     social: { bg: '#0c2417', text: '#ecfdf5', icon: '#facc15' },
@@ -110,18 +114,19 @@ export const CUSTOMIZATION_TEMPLATES: CustomizationTemplate[] = [
     inviteEnabled: true,
     features: { verifyPhone: true, search: false, notifications: false, categories: true, topServices: true, historyFilters: false, withdraw: false, support: true, holidayPromo: true },
     pageOrders: {
-      order: ['header', 'category', 'service', 'orderForm', 'news', 'socials', 'topServices', 'verify'],
+      order: ['header', 'news', 'verify', 'socials', 'category', 'service', 'orderForm', 'topServices'],
       history: ['header', 'orders', 'search', 'filters'],
     },
     hidden: { history: ['filters'], more: MORE_DEFAULT_HIDDEN },
   },
   {
+    mode: 'dark',
     id: 'sunset-amber',
     name: 'Sunset Amber',
     description: 'Warm orange and amber, extra-round cards, static NEWS, deposit tab second.',
     primary: '#f97316', secondary: '#facc15',
     pageBg: '#180d04', pageText: '#fff7ed', cardBg: '#2a1708', cardText: '#fff7ed', border: '#7c2d12',
-    radius: 20, font: 14, padding: 15, margin: 5, pagePadding: 14, gap: 12,
+    radius: 20, font: 14, padding: 15, margin: 5, pagePadding: 0, gap: 8,
     tab: { bg: '#241106', text: '#fdba74', active: '#facc15', icon: '#f97316', font: 12, height: 70 },
     tabOrder: ['order', 'deposit', 'history', 'more'],
     social: { bg: '#2a1708', text: '#fff7ed', icon: '#facc15' },
@@ -131,18 +136,19 @@ export const CUSTOMIZATION_TEMPLATES: CustomizationTemplate[] = [
     inviteEnabled: false,
     features: { verifyPhone: true, search: true, notifications: true, categories: true, topServices: false, historyFilters: true, withdraw: false, support: true, holidayPromo: false },
     pageOrders: {
-      order: ['header', 'news', 'socials', 'verify', 'category', 'service', 'orderForm', 'topServices'],
+      order: ['header', 'news', 'verify', 'socials', 'category', 'service', 'orderForm', 'topServices'],
       more: ['header', 'userId', 'promote', 'contact', 'referralEarnings', 'invite', 'terms', 'withdraw', 'settings', 'theme', 'language', 'logout'],
     },
     hidden: { order: ['topServices'], more: ['invite', ...MORE_DEFAULT_HIDDEN] },
   },
   {
+    mode: 'dark',
     id: 'crimson-counter',
     name: 'Crimson Counter',
     description: 'Red and amber, compact square cards, verify banner first, fast ticker.',
     primary: '#ef4444', secondary: '#f59e0b',
     pageBg: '#170707', pageText: '#fef2f2', cardBg: '#2a0f0f', cardText: '#fef2f2', border: '#7f1d1d',
-    radius: 8, font: 13, padding: 9, margin: 2, pagePadding: 8, gap: 6,
+    radius: 8, font: 13, padding: 9, margin: 2, pagePadding: 0, gap: 8,
     tab: { bg: '#200a0a', text: '#fca5a5', active: '#f59e0b', icon: '#ef4444', font: 11, height: 56 },
     tabOrder: ['order', 'history', 'more', 'deposit'],
     social: { bg: '#2a0f0f', text: '#fef2f2', icon: '#f59e0b' },
@@ -153,19 +159,20 @@ export const CUSTOMIZATION_TEMPLATES: CustomizationTemplate[] = [
     inviteEnabled: true,
     features: { verifyPhone: true, search: true, notifications: false, categories: true, topServices: true, historyFilters: true, withdraw: true, support: false, holidayPromo: true },
     pageOrders: {
-      order: ['verify', 'header', 'news', 'category', 'service', 'orderForm', 'socials', 'topServices'],
+      order: ['header', 'news', 'verify', 'socials', 'category', 'service', 'orderForm', 'topServices'],
       history: ['header', 'search', 'filters', 'orders'],
       more: ['header', 'userId', 'invite', 'withdraw', 'referralEarnings', 'promote', 'terms', 'contact', 'settings', 'theme', 'language', 'logout'],
     },
     hidden: { more: ['contact', 'settings', 'theme', 'language', 'logout'] },
   },
   {
+    mode: 'dark',
     id: 'mono-silver-minimal',
     name: 'Mono Silver Minimal',
     description: 'Silver and slate, no NEWS, no profile button, only four socials. Quiet and clean.',
     primary: '#e5e7eb', secondary: '#94a3b8',
     pageBg: '#0b0f14', pageText: '#f8fafc', cardBg: '#151c24', cardText: '#f8fafc', border: '#334155',
-    radius: 10, font: 13, padding: 11, margin: 2, pagePadding: 10, gap: 7,
+    radius: 10, font: 13, padding: 11, margin: 2, pagePadding: 0, gap: 8,
     tab: { bg: '#111820', text: '#94a3b8', active: '#e5e7eb', icon: '#cbd5e1', font: 11, height: 58 },
     tabOrder: ['order', 'history', 'deposit', 'more'],
     social: { bg: '#151c24', text: '#f8fafc', icon: '#cbd5e1' },
@@ -176,7 +183,7 @@ export const CUSTOMIZATION_TEMPLATES: CustomizationTemplate[] = [
     inviteEnabled: false,
     features: { verifyPhone: false, search: false, notifications: false, categories: true, topServices: false, historyFilters: false, withdraw: false, support: true, holidayPromo: false },
     pageOrders: {
-      order: ['header', 'category', 'service', 'orderForm', 'socials', 'news', 'verify', 'topServices'],
+      order: ['header', 'news', 'verify', 'socials', 'category', 'service', 'orderForm', 'topServices'],
       history: ['header', 'orders', 'filters', 'search'],
       more: ['header', 'userId', 'contact', 'terms', 'invite', 'referralEarnings', 'promote', 'withdraw', 'settings', 'theme', 'language', 'logout'],
     },
@@ -187,12 +194,13 @@ export const CUSTOMIZATION_TEMPLATES: CustomizationTemplate[] = [
     },
   },
   {
+    mode: 'dark',
     id: 'royal-teal-bold',
     name: 'Royal Teal Bold',
     description: 'Teal and gold, big text and pill cards, invite button in the header.',
     primary: '#14b8a6', secondary: '#fbbf24',
     pageBg: '#04201d', pageText: '#f0fdfa', cardBg: '#0a332e', cardText: '#f0fdfa', border: '#115e59',
-    radius: 24, font: 16, padding: 16, margin: 6, pagePadding: 14, gap: 14,
+    radius: 24, font: 16, padding: 16, margin: 6, pagePadding: 0, gap: 8,
     tab: { bg: '#07302b', text: '#5eead4', active: '#fbbf24', icon: '#14b8a6', font: 13, height: 72 },
     tabOrder: ['order', 'deposit', 'more', 'history'],
     social: { bg: '#0a332e', text: '#f0fdfa', icon: '#fbbf24' },
@@ -202,34 +210,64 @@ export const CUSTOMIZATION_TEMPLATES: CustomizationTemplate[] = [
     inviteEnabled: true,
     features: { verifyPhone: true, search: true, notifications: true, categories: true, topServices: true, historyFilters: true, withdraw: true, support: true, holidayPromo: true },
     pageOrders: {
-      order: ['header', 'topServices', 'news', 'socials', 'category', 'service', 'orderForm', 'verify'],
+      order: ['header', 'news', 'verify', 'socials', 'category', 'service', 'orderForm', 'topServices'],
       deposit: ['header', 'balance', 'depositButton', 'amount', 'methods', 'depositHistory', 'depositStatus'],
       more: ['header', 'invite', 'referralEarnings', 'withdraw', 'userId', 'promote', 'contact', 'settings', 'theme', 'language', 'terms', 'logout'],
     },
     hidden: { more: ['logout'] },
   },
   {
+    mode: 'light',
     id: 'sandstone-light',
     name: 'Sandstone Light',
     description: 'Light sand pages with brown and teal accents. The only light template.',
     primary: '#b45309', secondary: '#0f766e',
-    pageBg: '#fff7ed', pageText: '#1c1917', cardBg: '#ffffff', cardText: '#1c1917', border: '#fed7aa',
-    radius: 16, font: 14, padding: 13, margin: 4, pagePadding: 12, gap: 10,
-    tab: { bg: '#ffedd5', text: '#78716c', active: '#b45309', icon: '#0f766e', font: 12, height: 64 },
+    pageBg: '#fff7ed', pageText: '#1c1917', cardBg: '#ffffff', cardText: '#1c1917', border: '#fdba74',
+    radius: 16, font: 14, padding: 13, margin: 4, pagePadding: 0, gap: 8,
+    tab: { bg: '#ffedd5', text: '#57534e', active: '#9a3412', icon: '#0f766e', font: 12, height: 64 },
     tabOrder: ['order', 'history', 'deposit', 'more'],
     social: { bg: '#ffffff', text: '#1c1917', icon: '#0f766e' },
-    socialOrder: ['facebook', 'telegram', 'tiktok', 'youtube', 'instagram', 'twitter', 'top', 'other'],
+    socialOrder: ALL_SOCIALS,
     news: { mode: 'static', label: 'WELCOME', speed: 18 },
     profileButton: { visible: true, label: '+ Add Funds', action: 'deposit', icon: 'star' },
     inviteEnabled: true,
     features: { verifyPhone: true, search: true, notifications: true, categories: true, topServices: false, historyFilters: true, withdraw: false, support: true, holidayPromo: true },
     pageOrders: {
-      order: ['header', 'news', 'socials', 'category', 'service', 'orderForm', 'verify', 'topServices'],
+      order: ['header', 'news', 'verify', 'socials', 'category', 'service', 'orderForm', 'topServices'],
       more: ['header', 'userId', 'invite', 'contact', 'terms', 'referralEarnings', 'promote', 'withdraw', 'settings', 'theme', 'language', 'logout'],
     },
     hidden: { order: ['topServices'], more: ['referralEarnings', 'promote', ...MORE_DEFAULT_HIDDEN] },
   },
 ];
+
+// Additional light templates so light mode has real choices, not one preset.
+const sandstone = CUSTOMIZATION_TEMPLATES.find(t => t.id === 'sandstone-light')!;
+CUSTOMIZATION_TEMPLATES.push(
+  { ...structuredClone(sandstone), id: 'ocean-light', name: 'Ocean Light',
+    description: 'White and sky blue, teal accents, calm light cards.',
+    primary: '#0369a1', secondary: '#0f766e', pageBg: '#f0f9ff', pageText: '#0c2d3a',
+    cardBg: '#ffffff', cardText: '#0c2d3a', border: '#bae6fd',
+    tab: { bg: '#e0f2fe', text: '#475569', active: '#0369a1', icon: '#0f766e', font: 12, height: 64 },
+    social: { bg: '#ffffff', text: '#0c2d3a', icon: '#0369a1' } },
+  { ...structuredClone(sandstone), id: 'emerald-light', name: 'Emerald Light',
+    description: 'Mint white pages, green and amber accents.',
+    primary: '#15803d', secondary: '#b45309', pageBg: '#f0fdf4', pageText: '#14532d',
+    cardBg: '#ffffff', cardText: '#14532d', border: '#bbf7d0',
+    tab: { bg: '#dcfce7', text: '#475569', active: '#15803d', icon: '#b45309', font: 12, height: 64 },
+    social: { bg: '#ffffff', text: '#14532d', icon: '#15803d' } },
+  { ...structuredClone(sandstone), id: 'rose-light', name: 'Rose Light',
+    description: 'Soft rose white pages, red and teal accents.',
+    primary: '#be123c', secondary: '#0f766e', pageBg: '#fff1f2', pageText: '#4c0519',
+    cardBg: '#ffffff', cardText: '#4c0519', border: '#fecdd3',
+    tab: { bg: '#ffe4e6', text: '#57534e', active: '#be123c', icon: '#0f766e', font: 12, height: 64 },
+    social: { bg: '#ffffff', text: '#4c0519', icon: '#be123c' } },
+  { ...structuredClone(sandstone), id: 'mono-light', name: 'Mono Light Minimal',
+    description: 'Clean white and slate, quiet minimal light theme.',
+    primary: '#111827', secondary: '#475569', pageBg: '#f8fafc', pageText: '#111827',
+    cardBg: '#ffffff', cardText: '#111827', border: '#cbd5e1',
+    tab: { bg: '#e2e8f0', text: '#475569', active: '#111827', icon: '#475569', font: 12, height: 60 },
+    social: { bg: '#ffffff', text: '#111827', icon: '#475569' } },
+);
 
 const CARD_TYPES = new Set([
   'verify', 'category', 'service', 'orderForm', 'topServices', 'filters', 'search', 'orders',
@@ -245,10 +283,8 @@ function styleBlock(block: LayoutBlock, t: CustomizationTemplate): LayoutBlock {
   if (!custom) { b.width = 100; b.height = b.type === 'spacer' ? b.height : 0; }
   b.radius = b.type === 'spacer' || b.type === 'divider' ? 0 : t.radius;
   b.font = t.font + (b.type === 'header' ? 1 : b.type === 'banner' || b.type === 'text' ? 2 : 0);
-  b.padding = b.type === 'spacer' || b.type === 'divider'
-    ? 0
-    : PLAIN_TYPES.has(b.type) ? Math.max(4, t.padding - 4) : t.padding;
-  b.margin = t.margin;
+  b.padding = b.type === 'spacer' || b.type === 'divider' ? 0 : Math.min(t.padding, 14);
+  b.margin = Math.min(t.margin, 3);
   if (b.type === 'button' || b.type === 'banner' || b.type === 'depositButton') {
     b.colors = {
       text: readableTextOn(t.primary), bg: t.primary, border: t.primary,
@@ -305,6 +341,10 @@ export function applyCustomizationTemplate(
     const customs = existing.filter(b => isCustomBlock(b.type)).map(b => styleBlock(b, t));
     c.layout.pages[page] = [...functional, ...customs];
   }
+  // A template is a starting style, not an explicit admin reorder: the
+  // default social-before-Category/Service order applies until admin moves
+  // Order blocks themselves.
+  c.layout.orderCustomized = false;
 
   c.tabs = orderBy(c.tabs, t.tabOrder).map(tab => ({
     ...tab,
