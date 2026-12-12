@@ -3,7 +3,7 @@ import { getAdminServices, getDeposits, getOrders, getSettings, getUsers, update
 import { useAdmin } from '../../AdminApp';
 import {
   CUSTOM_BLOCK_TYPES, DEFAULT_CUSTOMIZATION, FUNCTIONAL_BLOCKS, PAGE_IDS, PAGE_LABELS,
-  isCustomBlock, makeBlock, normalizeCustomization, variantFromCore,
+  HEADER_ICONS, isCustomBlock, makeBlock, normalizeCustomization, variantFromCore,
   type AppCustomization, type LayoutBlock, type PageId, type ThemeMode, type ThemePreference,
 } from '../../customization';
 import {
@@ -12,7 +12,7 @@ import {
 import {
   CUSTOMIZATION_TEMPLATES, applyCustomizationTemplate, type CustomizationTemplate,
 } from '../../customizationTemplates';
-import { CUSTOMER_TABS, PLATFORM_ICONS, TAB_ICONS as CUSTOMER_TAB_ICONS } from '../../customerIcons';
+import { CUSTOMER_TABS, HeaderIcon, PLATFORM_ICONS, TAB_ICONS as CUSTOMER_TAB_ICONS } from '../../customerIcons';
 import '../../customerPreview.css';
 import {
   CUSTOMIZATION_DRAFT_KEY, RESELLER_ID, RESELLER_INITIAL, RESELLER_NAME,
@@ -61,7 +61,7 @@ type Selection =
   | { kind: 'block'; page: PageId; id: string }
   | { kind: 'tab'; id: string }
   | { kind: 'social'; id: string }
-  | { kind: 'element'; id: 'profileButton' | 'notifications' | 'search' }
+  | { kind: 'element'; id: string }
   | null;
 
 interface PreviewData {
@@ -614,6 +614,20 @@ export function CustomizationPage() {
               <button key={b.id} type="button" className="btn btn--secondary btn--sm"
                 onClick={() => patchBlock(b.id, x => { x.visible = true; })}>↩ {b.label}</button>
             ))}
+            {!c.header.avatar.visible && <button type="button" className="btn btn--secondary btn--sm"
+              onClick={() => apply(d => { d.c.header.avatar.visible = true; })}>↩ Profile picture</button>}
+            {!c.header.identityVisible && <button type="button" className="btn btn--secondary btn--sm"
+              onClick={() => apply(d => { d.c.header.identityVisible = true; })}>↩ Name + balance group</button>}
+            {!c.header.name.visible && <button type="button" className="btn btn--secondary btn--sm"
+              onClick={() => apply(d => { d.c.header.name.visible = true; })}>↩ Name</button>}
+            {!c.header.verified.visible && <button type="button" className="btn btn--secondary btn--sm"
+              onClick={() => apply(d => { d.c.header.verified.visible = true; })}>↩ Verified sign</button>}
+            {!c.header.balance.visible && <button type="button" className="btn btn--secondary btn--sm"
+              onClick={() => apply(d => { d.c.header.balance.visible = true; })}>↩ Balance</button>}
+            {c.header.customItems.filter(i => !i.visible).map(i => (
+              <button key={i.id} type="button" className="btn btn--secondary btn--sm"
+                onClick={() => apply(d => { const it = d.c.header.customItems.find(x => x.id === i.id); if (it) it.visible = true; })}>↩ Header icon {i.label || i.icon}</button>
+            ))}
             {!c.profileButton.visible && <button type="button" className="btn btn--secondary btn--sm"
               onClick={() => apply(d => { d.c.profileButton.visible = true; })}>↩ Add Funds button</button>}
             {!c.features.notifications && <button type="button" className="btn btn--secondary btn--sm"
@@ -1098,7 +1112,7 @@ interface InlineActions {
   onDuplicateBlock: (id: string) => void;
   onRemoveBlock: (id: string) => void;
   onAddBlock: (type: string, label?: string) => void;
-  onSelectElement?: (id: 'profileButton' | 'notifications' | 'search') => void;
+  onSelectElement?: (id: string) => void;
 }
 
 function EditableText({ value, onCommit, className, style, multiline }: {
@@ -1157,49 +1171,250 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
   if (selection.kind === 'element') {
-    const isProfile = selection.id === 'profileButton';
-    const visible = isProfile ? c.profileButton.visible
-      : selection.id === 'notifications' ? c.features.notifications : c.features.search;
-    const title = isProfile ? 'Add Funds button'
-      : selection.id === 'notifications' ? 'Notification bell' : 'Search icon';
+    const h = c.header;
+    const id = selection.id;
+    const isCustom = id.startsWith('custom:');
+    const item = isCustom ? h.customItems.find(i => `custom:${i.id}` === id) : undefined;
+    if (isCustom && !item) return null;
+    const titles: Record<string, string> = {
+      avatar: 'Profile picture', identity: 'Name + balance group', name: 'Name',
+      verified: 'Verified sign', balance: 'Balance', profileButton: 'Add Funds button',
+      notifications: 'Notification bell', search: 'Search icon',
+    };
+    const title = item ? `Header icon: ${item.label || item.icon}` : (titles[id] || id);
+    const visible = item ? item.visible
+      : id === 'avatar' ? h.avatar.visible
+      : id === 'identity' ? h.identityVisible
+      : id === 'name' ? h.name.visible
+      : id === 'verified' ? h.verified.visible
+      : id === 'balance' ? h.balance.visible
+      : id === 'profileButton' ? c.profileButton.visible
+      : id === 'notifications' ? c.features.notifications : c.features.search;
+    const patchH = (fn: (x: Draft['c']['header']) => void, key?: string) =>
+      actions.apply(d => fn(d.c.header), key);
     const setVisible = (v: boolean) => actions.apply(d => {
-      if (isProfile) d.c.profileButton.visible = v;
-      else if (selection.id === 'notifications') d.c.features.notifications = v;
-      else d.c.features.search = v;
+      const x = d.c.header;
+      if (item) { const it = x.customItems.find(i => i.id === item.id); if (it) it.visible = v; }
+      else if (id === 'avatar') x.avatar.visible = v;
+      else if (id === 'identity') x.identityVisible = v;
+      else if (id === 'name') x.name.visible = v;
+      else if (id === 'verified') x.verified.visible = v;
+      else if (id === 'balance') x.balance.visible = v;
+      else if (id === 'profileButton') d.c.profileButton.visible = v;
+      else if (id === 'notifications') d.c.features.notifications = v;
+      else if (id === 'search') d.c.features.search = v;
     });
+    const identityEl = ['name', 'verified', 'balance'].includes(id);
+    const moveEl = (dir: -1 | 1) => patchH(x => {
+      if (identityEl) {
+        const i = x.identityOrder.indexOf(id);
+        x.identityOrder = move(x.identityOrder, i, dir);
+      } else {
+        const i = x.order.indexOf(id);
+        x.order = move(x.order, i, dir);
+      }
+    });
+    const addHeaderIcon = (side: 'left' | 'right') => {
+      const nid = `icon-${Math.random().toString(36).slice(2, 9)}`;
+      actions.apply(d => {
+        d.c.header.customItems.push({ id: nid, visible: true, label: '', icon: 'star',
+          action: 'none', url: '', color: '', bgColor: '', size: 22, side });
+        if (side === 'left') d.c.header.order.unshift(`custom:${nid}`);
+        else d.c.header.order.push(`custom:${nid}`);
+      });
+      actions.onSelectElement?.(`custom:${nid}`);
+    };
+    const actionOptions = (<>
+      <option value="none">No action</option><option value="deposit">Add funds</option>
+      <option value="invite">Invite friend</option><option value="url">Custom link</option>
+      <option value="order">Order</option><option value="history">History</option>
+      <option value="more">More</option><option value="notifications">Notifications</option>
+      <option value="search">Search</option>
+    </>);
     return (
       <div className="cz-inline" onClick={stop} onPointerDown={stop}>
         <div className="cz-inline__head"><b>{title}</b>
           <span>
+            <button type="button" title={identityEl ? 'Move up in name/balance group' : 'Move left in header'}
+              onClick={() => moveEl(-1)}>{identityEl ? '↑' : '←'}</button>
+            <button type="button" title={identityEl ? 'Move down in name/balance group' : 'Move right in header'}
+              onClick={() => moveEl(1)}>{identityEl ? '↓' : '→'}</button>
             <button type="button" title={visible ? `Delete ${title} from customer app` : `Restore ${title}`}
               onClick={() => setVisible(!visible)}>{visible ? '🗑' : '↩'}</button>
             <button type="button" title="Close editor" onClick={onClose}>✕</button>
           </span>
         </div>
-        {isProfile ? (
-          <>
-            <div className="cz-inline__row">
-              <input className="form-input" aria-label="Profile button label" value={c.profileButton.label} maxLength={24}
-                onChange={e => actions.apply(d => { d.c.profileButton.label = e.target.value; }, 'pb-label')} />
-              <select className="form-input" aria-label="Profile button action" value={c.profileButton.action}
-                onChange={e => actions.apply(d => { d.c.profileButton.action = e.target.value; })}>
-                <option value="deposit">Add funds</option><option value="invite">Invite friend</option>
-                <option value="url">Custom link</option><option value="order">Order</option>
-                <option value="history">History</option><option value="more">More</option>
-              </select>
-              <select className="form-input" aria-label="Profile button icon" value={c.profileButton.icon}
-                onChange={e => actions.apply(d => { d.c.profileButton.icon = e.target.value; })}>
-                {['plus', 'wallet', 'gift', 'star', 'none'].map(x => <option key={x} value={x}>{x}</option>)}
-              </select>
-            </div>
-            {c.profileButton.action === 'url' && (
-              <input className="form-input" aria-label="Profile button link" value={c.profileButton.url}
-                placeholder="https://…" onChange={e => actions.apply(d => { d.c.profileButton.url = e.target.value; }, 'pb-url')} />
-            )}
-          </>
-        ) : (
-          <p className="cz-hint">Delete removes it from the customer app. Restore it anytime from the + library in the phone.</p>
+
+        {id === 'avatar' && (<>
+          <div className="cz-inline__row">
+            <select className="form-input" aria-label="Profile picture shape" value={h.avatar.shape}
+              onChange={e => patchH(x => { x.avatar.shape = e.target.value as any; })}>
+              <option value="circle">Circle</option><option value="rounded">Rounded</option><option value="square">Square</option>
+            </select>
+          </div>
+          <SliderField label="Picture size" value={h.avatar.size} min={28} max={80} unit="px"
+            onChange={v => patchH(x => { x.avatar.size = v; }, 'hdr-avatar-size')} />
+          <SliderField label="Border width" value={h.avatar.borderWidth} min={0} max={6} unit="px"
+            onChange={v => patchH(x => { x.avatar.borderWidth = v; }, 'hdr-avatar-border')} />
+          <div className="cz-inline__colors">
+            <MiniColor label="Border" value={h.avatar.borderColor} onChange={v => patchH(x => { x.avatar.borderColor = v; }, 'hdr-avatar-bc')} />
+            <MiniColor label="Background" value={h.avatar.bgColor} onChange={v => patchH(x => { x.avatar.bgColor = v; }, 'hdr-avatar-bg')} />
+          </div>
+        </>)}
+
+        {id === 'identity' && (
+          <p className="cz-hint">Tap name, verified sign or balance inside the phone to edit each one.
+            Move this whole group left/right in the header, or delete/restore it.</p>
         )}
+
+        {id === 'name' && (<>
+          <SliderField label="Name font" value={h.name.font} min={10} max={28} unit="px"
+            onChange={v => patchH(x => { x.name.font = v; }, 'hdr-name-font')} />
+          <div className="cz-inline__colors">
+            <MiniColor label="Name color" value={h.name.color} onChange={v => patchH(x => { x.name.color = v; }, 'hdr-name-color')} />
+          </div>
+        </>)}
+
+        {id === 'verified' && (<>
+          <div className="cz-inline__row">
+            <select className="form-input" aria-label="Verified icon" value={h.verified.icon}
+              onChange={e => patchH(x => { x.verified.icon = e.target.value; })}>
+              {['check', 'star', 'shield', 'crown', 'heart', 'bolt'].map(x => <option key={x} value={x}>{x}</option>)}
+            </select>
+            <select className="form-input" aria-label="Verified position" value={h.verified.position}
+              onChange={e => patchH(x => { x.verified.position = e.target.value as any; })}>
+              <option value="afterName">Right of name</option>
+              <option value="beforeName">Left of name</option>
+              <option value="avatarCorner">Profile pic corner</option>
+              <option value="ownRow">Own row</option>
+            </select>
+            <select className="form-input" aria-label="Verified shown when" value={h.verified.showWhen}
+              onChange={e => patchH(x => { x.verified.showWhen = e.target.value as any; })}>
+              <option value="verified">Phone verified only</option>
+              <option value="always">Always show</option>
+            </select>
+          </div>
+          <SliderField label="Sign size" value={h.verified.size} min={10} max={36} unit="px"
+            onChange={v => patchH(x => { x.verified.size = v; }, 'hdr-verified-size')} />
+          <div className="cz-inline__colors">
+            <MiniColor label="Icon" value={h.verified.color} onChange={v => patchH(x => { x.verified.color = v; }, 'hdr-verified-color')} />
+            <MiniColor label="Background" value={h.verified.bgColor} onChange={v => patchH(x => { x.verified.bgColor = v; }, 'hdr-verified-bg')} />
+          </div>
+        </>)}
+
+        {id === 'balance' && (<>
+          <div className="cz-inline__row">
+            <input className="form-input" aria-label="Balance label" value={h.balance.label} maxLength={24}
+              placeholder="Label before amount (optional)"
+              onChange={e => patchH(x => { x.balance.label = e.target.value; }, 'hdr-balance-label')} />
+            <input className="form-input" aria-label="Balance currency" value={h.balance.currency} maxLength={8}
+              placeholder="ETB"
+              onChange={e => patchH(x => { x.balance.currency = e.target.value; }, 'hdr-balance-currency')} />
+          </div>
+          <div className="cz-inline__row">
+            <select className="form-input" aria-label="Balance format" value={h.balance.format}
+              onChange={e => patchH(x => { x.balance.format = e.target.value as any; })}>
+              <option value="2dec">973.63</option><option value="0dec">974</option><option value="compact">Compact</option>
+            </select>
+            <select className="form-input" aria-label="Balance position" value={h.balance.position}
+              onChange={e => patchH(x => { x.balance.position = e.target.value as any; })}>
+              <option value="underName">Under name</option>
+              <option value="right">Right of name group</option>
+              <option value="belowHeader">Below header</option>
+            </select>
+          </div>
+          <SliderField label="Balance font" value={h.balance.font} min={9} max={26} unit="px"
+            onChange={v => patchH(x => { x.balance.font = v; }, 'hdr-balance-font')} />
+          <div className="cz-inline__colors">
+            <MiniColor label="Balance color" value={h.balance.color} onChange={v => patchH(x => { x.balance.color = v; }, 'hdr-balance-color')} />
+          </div>
+        </>)}
+
+        {id === 'profileButton' && (<>
+          <div className="cz-inline__row">
+            <input className="form-input" aria-label="Profile button label" value={c.profileButton.label} maxLength={24}
+              onChange={e => actions.apply(d => { d.c.profileButton.label = e.target.value; }, 'pb-label')} />
+            <select className="form-input" aria-label="Profile button action" value={c.profileButton.action}
+              onChange={e => actions.apply(d => { d.c.profileButton.action = e.target.value; })}>{actionOptions}</select>
+            <select className="form-input" aria-label="Profile button icon" value={c.profileButton.icon}
+              onChange={e => actions.apply(d => { d.c.profileButton.icon = e.target.value; })}>
+              {['plus', 'wallet', 'gift', 'star', 'none'].map(x => <option key={x} value={x}>{x}</option>)}
+            </select>
+          </div>
+          {c.profileButton.action === 'url' && (
+            <input className="form-input" aria-label="Profile button link" value={c.profileButton.url}
+              placeholder="https://…" onChange={e => actions.apply(d => { d.c.profileButton.url = e.target.value; }, 'pb-url')} />
+          )}
+          <SliderField label="Button font" value={h.profileButtonStyle.font} min={9} max={22} unit="px"
+            onChange={v => patchH(x => { x.profileButtonStyle.font = v; }, 'hdr-pb-font')} />
+          <SliderField label="Button radius" value={h.profileButtonStyle.radius} min={0} max={32} unit="px"
+            onChange={v => patchH(x => { x.profileButtonStyle.radius = v; }, 'hdr-pb-radius')} />
+          <div className="cz-inline__colors">
+            <MiniColor label="Text" value={h.profileButtonStyle.color} onChange={v => patchH(x => { x.profileButtonStyle.color = v; }, 'hdr-pb-color')} />
+            <MiniColor label="Background" value={h.profileButtonStyle.bgColor} onChange={v => patchH(x => { x.profileButtonStyle.bgColor = v; }, 'hdr-pb-bg')} />
+            <MiniColor label="Border" value={h.profileButtonStyle.borderColor} onChange={v => patchH(x => { x.profileButtonStyle.borderColor = v; }, 'hdr-pb-border')} />
+          </div>
+        </>)}
+
+        {(id === 'notifications' || id === 'search') && (<>
+          <SliderField label="Icon size" value={h[id].size} min={14} max={40} unit="px"
+            onChange={v => patchH(x => { x[id].size = v; }, `hdr-${id}-size`)} />
+          <div className="cz-inline__colors">
+            <MiniColor label="Icon" value={h[id].color} onChange={v => patchH(x => { x[id].color = v; }, `hdr-${id}-color`)} />
+            <MiniColor label="Background" value={h[id].bgColor} onChange={v => patchH(x => { x[id].bgColor = v; }, `hdr-${id}-bg`)} />
+          </div>
+        </>)}
+
+        {item && (<>
+          <div className="cz-inline__row">
+            <input className="form-input" aria-label="Header icon label" value={item.label} maxLength={24}
+              placeholder="Label (optional)"
+              onChange={e => patchH(x => { const it = x.customItems.find(i => i.id === item.id); if (it) it.label = e.target.value; }, `hdr-item-label-${item.id}`)} />
+            <select className="form-input" aria-label="Header icon" value={item.icon}
+              onChange={e => patchH(x => { const it = x.customItems.find(i => i.id === item.id); if (it) it.icon = e.target.value; })}>
+              {HEADER_ICONS.map(x => <option key={x} value={x}>{x}</option>)}
+            </select>
+          </div>
+          <div className="cz-inline__row">
+            <select className="form-input" aria-label="Header icon action" value={item.action}
+              onChange={e => patchH(x => { const it = x.customItems.find(i => i.id === item.id); if (it) it.action = e.target.value; })}>{actionOptions}</select>
+            <select className="form-input" aria-label="Header icon side" value={item.side}
+              onChange={e => patchH(x => {
+                const it = x.customItems.find(i => i.id === item.id); if (!it) return;
+                it.side = e.target.value as 'left' | 'right';
+                x.order = x.order.filter(o => o !== `custom:${item.id}`);
+                if (it.side === 'left') x.order.unshift(`custom:${item.id}`); else x.order.push(`custom:${item.id}`);
+              })}>
+              <option value="left">Left side</option><option value="right">Right side</option>
+            </select>
+          </div>
+          {item.action === 'url' && (
+            <input className="form-input" aria-label="Header icon link" value={item.url} placeholder="https://…"
+              onChange={e => patchH(x => { const it = x.customItems.find(i => i.id === item.id); if (it) it.url = e.target.value; }, `hdr-item-url-${item.id}`)} />
+          )}
+          <SliderField label="Icon size" value={item.size} min={14} max={40} unit="px"
+            onChange={v => patchH(x => { const it = x.customItems.find(i => i.id === item.id); if (it) it.size = v; }, `hdr-item-size-${item.id}`)} />
+          <div className="cz-inline__colors">
+            <MiniColor label="Icon" value={item.color} onChange={v => patchH(x => { const it = x.customItems.find(i => i.id === item.id); if (it) it.color = v; }, `hdr-item-color-${item.id}`)} />
+            <MiniColor label="Background" value={item.bgColor} onChange={v => patchH(x => { const it = x.customItems.find(i => i.id === item.id); if (it) it.bgColor = v; }, `hdr-item-bg-${item.id}`)} />
+          </div>
+          <button type="button" className="btn btn--danger btn--sm"
+            onClick={() => { patchH(x => {
+              x.customItems = x.customItems.filter(i => i.id !== item.id);
+              x.order = x.order.filter(o => o !== `custom:${item.id}`);
+            }); onClose(); }}>
+            Remove this icon permanently
+          </button>
+        </>)}
+
+        <div className="cz-inline__row">
+          <button type="button" className="btn btn--secondary btn--sm" onClick={() => addHeaderIcon('left')}>
+            + New icon left
+          </button>
+          <button type="button" className="btn btn--secondary btn--sm" onClick={() => addHeaderIcon('right')}>
+            + New icon right
+          </button>
+        </div>
         <button type="button" className={visible ? 'btn btn--danger btn--sm' : 'btn btn--primary btn--sm'}
           onClick={() => setVisible(!visible)}>
           {visible ? `Delete ${title}` : `Restore ${title}`}
@@ -1207,6 +1422,7 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
       </div>
     );
   }
+
 
   if (selection.kind === 'tab') {
     const tab = c.tabs.find(t => t.id === selection.id);
@@ -1336,6 +1552,8 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
             <input className="form-input" aria-label="Profile button link" value={c.profileButton.url} placeholder="https://…"
               onChange={e => actions.apply(d => { d.c.profileButton.url = e.target.value; }, 'pb-url')} />
           )}
+          <p className="cz-hint">Tap profile pic, name, verified sign, balance, Add Funds, bell or search
+            inside the phone to edit/move/resize/delete each one.</p>
           <div className="cz-inline__row">
             <button type="button" className="btn btn--secondary btn--sm"
               onClick={() => actions.apply(d => { d.c.features.notifications = !d.c.features.notifications; })}>
@@ -1585,6 +1803,31 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
               ↩ {b.label}
             </button>
           ))}
+          <b>Header profile</b>
+          <button type="button" onClick={() => {
+            const nid = `icon-${Math.random().toString(36).slice(2, 9)}`;
+            actions.apply(d => {
+              d.c.header.customItems.push({ id: nid, visible: true, label: '', icon: 'star', action: 'none', url: '', color: '', bgColor: '', size: 22, side: 'right' });
+              d.c.header.order.push(`custom:${nid}`);
+            });
+            actions.onSelectElement?.(`custom:${nid}`); setAddOpen(false);
+          }}>+ New header icon (right)</button>
+          <button type="button" onClick={() => {
+            const nid = `icon-${Math.random().toString(36).slice(2, 9)}`;
+            actions.apply(d => {
+              d.c.header.customItems.push({ id: nid, visible: true, label: '', icon: 'star', action: 'none', url: '', color: '', bgColor: '', size: 22, side: 'left' });
+              d.c.header.order.unshift(`custom:${nid}`);
+            });
+            actions.onSelectElement?.(`custom:${nid}`); setAddOpen(false);
+          }}>+ New header icon (left)</button>
+          {!c.header.avatar.visible && <button type="button" onClick={() => { actions.apply(d => { d.c.header.avatar.visible = true; }); setAddOpen(false); }}>↩ Profile picture</button>}
+          {!c.header.identityVisible && <button type="button" onClick={() => { actions.apply(d => { d.c.header.identityVisible = true; }); setAddOpen(false); }}>↩ Name + balance group</button>}
+          {!c.header.name.visible && <button type="button" onClick={() => { actions.apply(d => { d.c.header.name.visible = true; }); setAddOpen(false); }}>↩ Name</button>}
+          {!c.header.verified.visible && <button type="button" onClick={() => { actions.apply(d => { d.c.header.verified.visible = true; }); setAddOpen(false); }}>↩ Verified sign</button>}
+          {!c.header.balance.visible && <button type="button" onClick={() => { actions.apply(d => { d.c.header.balance.visible = true; }); setAddOpen(false); }}>↩ Balance</button>}
+          {c.header.customItems.filter(i => !i.visible).map(i => (
+            <button key={i.id} type="button" onClick={() => { actions.apply(d => { const it = d.c.header.customItems.find(x => x.id === i.id); if (it) it.visible = true; }); setAddOpen(false); }}>↩ Header icon {i.label || i.icon}</button>
+          ))}
           {!c.profileButton.visible && <button type="button" onClick={() => { actions.apply(d => { d.c.profileButton.visible = true; }); setAddOpen(false); }}>↩ Add Funds button</button>}
           {!c.features.notifications && <button type="button" onClick={() => { actions.apply(d => { d.c.features.notifications = true; }); setAddOpen(false); }}>↩ Notification bell</button>}
           {!c.features.search && <button type="button" onClick={() => { actions.apply(d => { d.c.features.search = true; }); setAddOpen(false); }}>↩ Search icon</button>}
@@ -1729,63 +1972,162 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
   const c = draft.c;
   const primary = draft.primary;
   const secondary = draft.secondary;
-  const selectElement = (id: 'profileButton' | 'notifications' | 'search') =>
+  const selectElement = (id: string) =>
     (e: React.SyntheticEvent) => { e.stopPropagation(); actions.onSelectElement?.(id); };
   switch (b.type) {
-    case 'header':
-      return (
-        <div className="global-header">
-          <div className="global-header__left">
-            <div className="global-header__avatar-wrapper">
-              <div className="global-header__avatar-shield" />
-              {preview.photoUrl
-                ? <img src={preview.photoUrl} alt="" width={48} height={48}
-                    style={{ borderRadius: '50%', objectFit: 'cover', border: `2px solid ${primary}` }} />
-                : <span style={{ width: 48, height: 48, borderRadius: '50%', display: 'inline-flex',
-                    alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 20,
-                    background: 'var(--page-card)', color: 'var(--page-card-text)', border: `2px solid ${primary}` }}>
-                    {(preview.name || RESELLER_INITIAL).slice(0, 1)}
-                  </span>}
-            </div>
-            <div className="global-header__info">
-              <div className="global-header__name-row">
-                <span className="global-header__name">{preview.name}</span>
-                <span className="global-header__verified-badge">
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#080d19" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
-                </span>
-              </div>
-              <div className="global-header__balance">{preview.balance.toFixed(2)} ETB</div>
-            </div>
-          </div>
-          {c.profileButton.visible && (
-            <button type="button" className="global-header__add-funds-btn"
-              onClick={selectElement('profileButton')}
-              title="Add Funds button — tap to edit or delete">
-              {{ wallet: '💳 ', gift: '🎁 ', star: '★ ' }[c.profileButton.icon as string] || ''}
-              <EditableText value={c.profileButton.label}
-                onCommit={v => actions.apply(d => { d.c.profileButton.label = v.slice(0, 24) || d.c.profileButton.label; })} />
-            </button>
+    case 'header': {
+      const h = c.header;
+      const sel = (eid: string) => selection?.kind === 'element' && selection.id === eid;
+      const elProps = (eid: string, title: string) => ({
+        className: `cz-header-el${sel(eid) ? ' cz-header-el--selected' : ''}`,
+        title: `${title} — tap to edit, move, resize or delete`,
+        onClick: selectElement(eid),
+        draggable: true,
+        onDragStart: (e: React.DragEvent) => { e.stopPropagation(); e.dataTransfer.setData('text/plain', `header:${eid}`); },
+        onDragOver: (e: React.DragEvent) => e.preventDefault(),
+        onDrop: (e: React.DragEvent) => {
+          e.preventDefault(); e.stopPropagation();
+          const data = e.dataTransfer.getData('text/plain');
+          if (!data.startsWith('header:')) return;
+          const from = data.slice(7);
+          actions.apply(d => {
+            const order = d.c.header.order;
+            const fi = order.indexOf(from); const ti = order.indexOf(eid);
+            if (fi < 0 || ti < 0 || fi === ti) return;
+            order.splice(fi, 1); order.splice(ti, 0, from);
+          });
+        },
+      });
+      const verifiedBadge = h.verified.visible ? (
+        <span {...elProps('verified', 'Verified sign')} className={`global-header__verified-badge cz-header-el${sel('verified') ? ' cz-header-el--selected' : ''}`}
+          style={{ width: h.verified.size, height: h.verified.size,
+            ...(h.verified.bgColor ? { background: h.verified.bgColor } : {}),
+            ...(h.verified.color ? { color: h.verified.color } : {}) }}>
+          <HeaderIcon icon={h.verified.icon} size={Math.max(8, Math.round(h.verified.size * 0.62))} />
+        </span>
+      ) : null;
+      const balanceText = h.balance.format === 'compact'
+        ? new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(preview.balance)
+        : preview.balance.toLocaleString('en-US', {
+            minimumFractionDigits: h.balance.format === '0dec' ? 0 : 2,
+            maximumFractionDigits: h.balance.format === '0dec' ? 0 : 2 });
+      const balanceEl = h.balance.visible ? (
+        <div {...elProps('balance', 'Balance')} className={`global-header__balance cz-header-el${sel('balance') ? ' cz-header-el--selected' : ''}`}
+          style={{ fontSize: h.balance.font, ...(h.balance.color ? { color: h.balance.color } : {}) }}>
+          {h.balance.label ? `${h.balance.label} ` : ''}{balanceText}{h.balance.currency ? ` ${h.balance.currency}` : ''}
+        </div>
+      ) : null;
+      const nameRow = (h.name.visible || (h.verified.visible && h.verified.position !== 'avatarCorner' && h.verified.position !== 'ownRow')) ? (
+        <div className="global-header__name-row">
+          {h.verified.position === 'beforeName' && verifiedBadge}
+          {h.name.visible && (
+            <span {...elProps('name', 'Name')} className={`global-header__name cz-header-el${sel('name') ? ' cz-header-el--selected' : ''}`}
+              style={{ fontSize: h.name.font, ...(h.name.color ? { color: h.name.color } : {}) }}>
+              {preview.name}
+            </span>
           )}
-          <div className="global-header__actions">
-            {c.features.notifications && (
-              <button type="button" className="global-header__action-btn" aria-label="Notifications"
-                title="Notification bell — tap to edit or delete" onClick={selectElement('notifications')}>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" />
-                </svg>
-              </button>
-            )}
-            {c.features.search && (
-              <button type="button" className="global-header__action-btn global-header__action-btn--search" aria-label="Search"
-                title="Search icon — tap to edit or delete" onClick={selectElement('search')}>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-                </svg>
-              </button>
-            )}
+          {h.verified.position === 'afterName' && verifiedBadge}
+        </div>
+      ) : null;
+      const identity = h.identityVisible ? (
+        <div {...elProps('identity', 'Name + balance group')} className={`global-header__info cz-header-el${sel('identity') ? ' cz-header-el--selected' : ''}`}>
+          {h.identityOrder.map(id => {
+            if (id === 'name') return <span key="name" style={{ display: 'contents' }}>{nameRow}</span>;
+            if (id === 'verified') return h.verified.position === 'ownRow' && h.verified.visible
+              ? <div key="verified" className="global-header__name-row">{verifiedBadge}</div> : null;
+            if (id === 'balance') return h.balance.position === 'underName'
+              ? <span key="balance" style={{ display: 'contents' }}>{balanceEl}</span> : null;
+            return null;
+          })}
+        </div>
+      ) : null;
+      const radius = h.avatar.shape === 'circle' ? '50%' : h.avatar.shape === 'rounded' ? '28%' : '4px';
+      const avatar = h.avatar.visible ? (
+        <div {...elProps('avatar', 'Profile picture')} className={`global-header__avatar-wrapper cz-header-el${sel('avatar') ? ' cz-header-el--selected' : ''}`}>
+          <div className="global-header__avatar-shield"
+            style={{ borderRadius: radius, ...(h.avatar.borderColor ? { borderColor: h.avatar.borderColor } : {}) }} />
+          {preview.photoUrl
+            ? <img src={preview.photoUrl} alt="" width={h.avatar.size} height={h.avatar.size}
+                style={{ borderRadius: radius, objectFit: 'cover', display: 'block',
+                  border: `${h.avatar.borderWidth}px solid ${h.avatar.borderColor || primary}`,
+                  background: h.avatar.bgColor || undefined }} />
+            : <span style={{ width: h.avatar.size, height: h.avatar.size, borderRadius: radius,
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800,
+                fontSize: Math.round(h.avatar.size * 0.42),
+                background: h.avatar.bgColor || 'var(--page-card)', color: 'var(--page-card-text)',
+                border: `${h.avatar.borderWidth}px solid ${h.avatar.borderColor || primary}`,
+                boxSizing: 'border-box' }}>
+                {(preview.name || RESELLER_INITIAL).slice(0, 1)}
+              </span>}
+          {h.verified.position === 'avatarCorner' && h.verified.visible && (
+            <span className="global-header__verified-corner">{verifiedBadge}</span>
+          )}
+        </div>
+      ) : null;
+      const ps = h.profileButtonStyle;
+      const profileBtn = c.profileButton.visible ? (
+        <button type="button" {...elProps('profileButton', 'Add Funds button')}
+          className={`global-header__add-funds-btn cz-header-el${sel('profileButton') ? ' cz-header-el--selected' : ''}`}
+          style={{ fontSize: ps.font, borderRadius: ps.radius,
+            ...(ps.color ? { color: ps.color } : {}),
+            ...(ps.borderColor ? { borderColor: ps.borderColor } : {}),
+            ...(ps.bgColor ? { background: ps.bgColor } : {}) }}>
+          {{ wallet: '💳 ', gift: '🎁 ', star: '★ ' }[c.profileButton.icon as string] || ''}
+          <EditableText value={c.profileButton.label}
+            onCommit={v => actions.apply(d => { d.c.profileButton.label = v.slice(0, 24) || d.c.profileButton.label; })} />
+        </button>
+      ) : null;
+      const actionBtn = (kind: 'notifications' | 'search') => {
+        const cfg = h[kind];
+        if (kind === 'notifications' ? !c.features.notifications : !c.features.search) return null;
+        return (
+          <button type="button" {...elProps(kind, kind === 'notifications' ? 'Notification bell' : 'Search icon')}
+            className={`global-header__action-btn${kind === 'search' ? ' global-header__action-btn--search' : ''} cz-header-el${sel(kind) ? ' cz-header-el--selected' : ''}`}
+            aria-label={kind === 'notifications' ? 'Notifications' : 'Search'}
+            style={{ width: Math.max(32, cfg.size + 18), height: Math.max(32, cfg.size + 18),
+              ...(cfg.color ? { color: cfg.color } : {}),
+              ...(cfg.bgColor ? { background: cfg.bgColor } : {}) }}>
+            <HeaderIcon icon={kind === 'notifications' ? 'bell' : 'search'} size={cfg.size} />
+          </button>
+        );
+      };
+      const renderTop = (eid: string) => {
+        if (eid === 'avatar') return avatar;
+        if (eid === 'identity') return (<>{identity}{h.balance.position === 'right' && balanceEl}</>);
+        if (eid === 'profileButton') return profileBtn;
+        if (eid === 'notifications') return actionBtn('notifications');
+        if (eid === 'search') return actionBtn('search');
+        if (eid.startsWith('custom:')) {
+          const item = h.customItems.find(i => `custom:${i.id}` === eid);
+          if (!item || !item.visible) return null;
+          return (
+            <button type="button" {...elProps(eid, `Header icon ${item.label || item.icon}`)}
+              className={`global-header__custom-btn cz-header-el${sel(eid) ? ' cz-header-el--selected' : ''}`}
+              aria-label={item.label || item.icon}
+              style={{ ...(item.color ? { color: item.color, borderColor: item.color } : {}),
+                ...(item.bgColor ? { background: item.bgColor } : {}),
+                minWidth: Math.max(32, item.size + 18), height: Math.max(32, item.size + 18) }}>
+              <HeaderIcon icon={item.icon} size={item.size} />
+              {item.label && <span className="global-header__custom-label">{item.label}</span>}
+            </button>
+          );
+        }
+        return null;
+      };
+      return (
+        <div className="global-header global-header--custom">
+          <div className="global-header__row">
+            {h.order.map(eid => {
+              const el = renderTop(eid);
+              return el ? <span key={eid} style={{ display: 'contents' }}>{el}</span> : null;
+            })}
           </div>
+          {h.balance.position === 'belowHeader' && balanceEl && (
+            <div className="global-header__below">{balanceEl}</div>
+          )}
         </div>
       );
+    }
     case 'news': {
       const newsText = b.text || c.news.text || `Welcome to ${RESELLER_NAME}`;
       const isStatic = c.news.mode === 'static';
