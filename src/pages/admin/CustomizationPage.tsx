@@ -46,12 +46,20 @@ function draftFromCustomization(c: AppCustomization, primary: string, secondary:
   return { c: structuredClone(current.c), primary: current.primary, secondary: current.secondary,
     editingMode, defaultMode: appearance.mode, variants };
 }
+function forceThemeVisible(c: AppCustomization) {
+  for (const b of c.layout.pages.more) if (b.type === 'theme') b.visible = true;
+}
+function forceDraftThemeVisible(d: Draft) {
+  forceThemeVisible(d.c);
+  forceThemeVisible(d.variants.dark.c);
+  forceThemeVisible(d.variants.light.c);
+}
 function syncDraftVariant(d: Draft) {
   const core = structuredClone(d.c); delete core.appearance;
   d.variants[d.editingMode] = { c: core, primary: d.primary, secondary: d.secondary };
 }
 function draftPublishPayload(d: Draft): AppCustomization {
-  const copy = structuredClone(d); syncDraftVariant(copy);
+  const copy = structuredClone(d); forceDraftThemeVisible(copy); syncDraftVariant(copy);
   const payloadVariant = (mode: ThemeMode) => variantFromCore(copy.variants[mode].c,
     copy.variants[mode].primary.toLowerCase(), copy.variants[mode].secondary.toLowerCase());
   const core = structuredClone(copy.c); delete core.appearance;
@@ -326,6 +334,7 @@ export function CustomizationPage() {
       if (!prev) return prev;
       const next = structuredClone(prev);
       mutate(next);
+      forceDraftThemeVisible(next);
       syncLegacy(prev.c, next.c);
       syncDraftVariant(next);
       const now = Date.now();
@@ -713,8 +722,8 @@ export function CustomizationPage() {
                 onClick={() => setSelection({ kind: 'block', page, id: b.id })}
               >
                 <span className="cz-layer__grip">⠿</span>
-                <span className="cz-layer__label">{b.label}<small>{b.type}{b.visible ? '' : ' · disabled'}</small></span>
-                <button type="button" className={b.visible ? 'cz-disable-btn' : 'cz-enable-btn'} title={b.visible ? 'Disable (moves to Disabled list)' : 'Enable'} onClick={e => { e.stopPropagation(); patchBlock(b.id, x => { x.visible = !x.visible; }); }}>{b.visible ? 'Disable' : 'Enable'}</button>
+                <span className="cz-layer__label">{b.label}<small>{b.type}{b.type === 'theme' ? ' · always on' : b.visible ? '' : ' · disabled'}</small></span>
+                {b.type !== 'theme' && <button type="button" className={b.visible ? 'cz-disable-btn' : 'cz-enable-btn'} title={b.visible ? 'Disable (moves to Disabled list)' : 'Enable'} onClick={e => { e.stopPropagation(); patchBlock(b.id, x => { x.visible = !x.visible; }); }}>{b.visible ? 'Disable' : 'Enable'}</button>}
                 <button type="button" title="Move up" onClick={e => { e.stopPropagation(); apply(d => { d.c.layout.pages[page] = move(d.c.layout.pages[page], i, -1); if (page === 'order') d.c.layout.orderCustomized = true; }); }}>↑</button>
                 <button type="button" title="Move down" onClick={e => { e.stopPropagation(); apply(d => { d.c.layout.pages[page] = move(d.c.layout.pages[page], i, 1); if (page === 'order') d.c.layout.orderCustomized = true; }); }}>↓</button>
               </div>
@@ -797,7 +806,8 @@ export function CustomizationPage() {
               apply(d => {
                 const b = d.c.layout.pages[page].find(x => x.id === id);
                 if (!b) return;
-                if (isCustomBlock(b.type)) d.c.layout.pages[page] = d.c.layout.pages[page].filter(x => x.id !== id);
+                if (b.type === 'theme') b.visible = true; // always on: customers need Light/Black choice
+                else if (isCustomBlock(b.type)) d.c.layout.pages[page] = d.c.layout.pages[page].filter(x => x.id !== id);
                 else b.visible = false; // delete from customer; restore from library
               });
               setSelection(null);
@@ -835,7 +845,8 @@ export function CustomizationPage() {
                 apply(d => {
                   const b = d.c.layout.pages[page].find(x => x.id === selectedBlock.id);
                   if (!b) return;
-                  if (isCustomBlock(b.type)) d.c.layout.pages[page] = d.c.layout.pages[page].filter(x => x.id !== b.id);
+                  if (b.type === 'theme') b.visible = true;
+                  else if (isCustomBlock(b.type)) d.c.layout.pages[page] = d.c.layout.pages[page].filter(x => x.id !== b.id);
                   else b.visible = false;
                 });
                 setSelection(null);
@@ -1002,7 +1013,7 @@ function DisabledPanel({ draft, apply, onOpen }: {
 
   for (const p of PAGE_IDS) {
     for (const b of c.layout.pages[p]) {
-      if (b.visible) continue;
+      if (b.visible || b.type === 'theme') continue; // Theme always on, never in Disabled list
       items.push({
         key: `block:${p}:${b.id}`, kind: 'block', name: b.label,
         meta: `${PAGE_LABELS[p]} block · ${b.type}`, page: p,
@@ -1180,14 +1191,19 @@ function BlockInspector({ block, page, patch, onDuplicate, onRemove, onMove }: {
     <div className="cz-inspector">
       <h3 className="cz-panel__title">Block: {block.label}</h3>
       <p className="cz-hint">{PAGE_LABELS[page]} · {block.type}{custom ? ' · custom (can repeat)' : ''}</p>
+      {block.type === 'theme' && (
+        <div className="cz-warning">Theme is always visible to customers in Black and Light, so they can choose Auto Telegram / Light / Black. It cannot be disabled.</div>
+      )}
       <div className="cz-actions">
-        <button type="button" className={`btn btn--sm ${block.visible ? 'btn--danger' : 'btn--primary'}`} onClick={() => patch(b => { b.visible = !b.visible; })}>
-          {block.visible ? 'Disable (to Disabled list)' : 'Enable'}
-        </button>
+        {block.type !== 'theme' && (
+          <button type="button" className={`btn btn--sm ${block.visible ? 'btn--danger' : 'btn--primary'}`} onClick={() => patch(b => { b.visible = !b.visible; })}>
+            {block.visible ? 'Disable (to Disabled list)' : 'Enable'}
+          </button>
+        )}
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => onMove(-1)}>↑ Up</button>
         <button type="button" className="btn btn--secondary btn--sm" onClick={() => onMove(1)}>↓ Down</button>
         {custom && <button type="button" className="btn btn--secondary btn--sm" onClick={onDuplicate}>⧉ Duplicate</button>}
-        <button type="button" className="btn btn--danger btn--sm" onClick={onRemove}>Delete</button>
+        {block.type !== 'theme' && <button type="button" className="btn btn--danger btn--sm" onClick={onRemove}>Delete</button>}
       </div>
       <label className="cz-field"><span>Block name / label</span>
         <input className="form-input" value={block.label} maxLength={60}
@@ -1821,10 +1837,10 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
         <span>
           <button type="button" title="Move up" onClick={() => actions.onMoveBlock(block.id, -1)}>↑</button>
           <button type="button" title="Move down" onClick={() => actions.onMoveBlock(block.id, 1)}>↓</button>
-          <button type="button" title={block.visible ? 'Disable block (moves to Disabled list)' : 'Enable block'}
-            onClick={() => patch(b => { b.visible = !b.visible; })}>{block.visible ? '🚫' : '✅'}</button>
+          {block.type !== 'theme' && <button type="button" title={block.visible ? 'Disable block (moves to Disabled list)' : 'Enable block'}
+            onClick={() => patch(b => { b.visible = !b.visible; })}>{block.visible ? '🚫' : '✅'}</button>}
           {custom && <button type="button" title="Duplicate block" onClick={() => actions.onDuplicateBlock(block.id)}>⧉</button>}
-          <button type="button" title="Delete block from customer app (restore from + library)" onClick={() => actions.onRemoveBlock(block.id)}>🗑</button>
+          {block.type !== 'theme' && <button type="button" title="Delete block from customer app (restore from + library)" onClick={() => actions.onRemoveBlock(block.id)}>🗑</button>}
           <button type="button" title="Close editor" onClick={onClose}>✕</button>
         </span>
       </div>
@@ -1893,6 +1909,12 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
             <SliderField label="Speed (seconds)" value={c.news.speed} min={5} max={60} unit="s"
               onChange={v => actions.apply(d => { d.c.news.speed = v; }, 'news-speed')} />
           )}
+        </div>
+      )}
+      {block.type === 'theme' && (
+        <div className="cz-inline__special">
+          <b>Theme · always on</b>
+          <p className="cz-hint">Customers always see Auto Telegram / Light / Black in More, in both Black and Light variants. This block cannot be disabled or deleted.</p>
         </div>
       )}
       {block.type === 'invite' && (
@@ -2034,7 +2056,7 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
         ['--tg-theme-secondary-bg-color' as any]: style.bg || '#080d19',
       }}>
         {c.layout.pages[page]
-          .filter(b => b.visible || showHidden)
+          .filter(b => b.visible || b.type === 'theme' || showHidden)
           .map(b => {
             const selected = selection?.kind === 'block' && selection.id === b.id;
             return (
@@ -2088,7 +2110,7 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
                   <span className="cz-block__tag">{b.label}</span>
                 </>
               )}
-              {!b.visible && <div className="cz-block__ghostlabel">hidden · {b.label}</div>}
+              {!b.visible && b.type !== 'theme' && <div className="cz-block__ghostlabel">hidden · {b.label}</div>}
               <BlockMock block={b} draft={draft} preview={preview} selection={selection}
                 onSelectSocial={onSelectSocial} actions={actions} />
             </div>
@@ -2117,7 +2139,7 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
               onClick={() => { actions.onAddBlock(f.type, f.label); setAddOpen(false); }}>+ {f.label}</button>
           ))}
           <b>Disabled list · enable</b>
-          {c.layout.pages[page].filter(b => !b.visible).map(b => (
+          {c.layout.pages[page].filter(b => !b.visible && b.type !== 'theme').map(b => (
             <button key={b.id} type="button" onClick={() => { actions.patchBlock(b.id, x => { x.visible = true; }); setAddOpen(false); }}>
               ↩ {b.label}
             </button>
@@ -2751,7 +2773,48 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
     case 'settings':
       return <Row title={b.label} sub="Telegram theme colors" onTitle={editLabel} />;
     case 'theme':
-      return <Row title={b.label} sub={`${draft.editingMode === 'dark' ? 'Black' : 'Light'} · Auto (Telegram)`} onTitle={editLabel} />;
+      return (
+        <section className="theme-mode-card" aria-label={b.label || 'Theme'}>
+          <div className="theme-mode-card__head">
+            <span><EditableText value={b.label || 'Theme'} onCommit={editLabel} /></span>
+            <small>{draft.editingMode === 'dark' ? 'Black now' : 'Light now'}</small>
+          </div>
+          <div className="theme-mode-segmented" role="radiogroup" aria-label="Theme mode">
+            {([
+              ['system', 'Auto Telegram'],
+              ['light', 'Light'],
+              ['dark', 'Black'],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={draft.defaultMode === value}
+                className={draft.defaultMode === value ? 'theme-mode-segmented__btn theme-mode-segmented__btn--active' : 'theme-mode-segmented__btn'}
+                onClick={e => {
+                  e.stopPropagation();
+                  actions.apply(d => {
+                    d.defaultMode = value;
+                    if (value !== 'system' && d.editingMode !== value) {
+                      syncDraftVariant(d);
+                      d.editingMode = value;
+                      const v = d.variants[value];
+                      d.c = structuredClone(v.c); d.primary = v.primary; d.secondary = v.secondary;
+                    }
+                  });
+                }}
+              >
+                {draft.defaultMode === value ? '✓ ' : ''}{label}
+              </button>
+            ))}
+          </div>
+          <p className="theme-mode-card__hint">
+            {draft.defaultMode === 'system'
+              ? 'Follows your Telegram theme.'
+              : `Always ${draft.defaultMode === 'dark' ? 'Black' : 'Light'}, saved on this device.`}
+          </p>
+        </section>
+      );
     case 'language':
       return <Row title={b.label} sub="English" onTitle={editLabel} />;
     case 'logout':
