@@ -81,3 +81,26 @@ export function applyCachedBrandTheme() {
   } catch { /* ignore */ }
   applyBrandTheme(DEFAULT_BRAND_PRIMARY, DEFAULT_BRAND_SECONDARY, false);
 }
+
+export function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [luminance(normalizeHex(a, '#000000')), luminance(normalizeHex(b, '#ffffff'))]
+    .sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+export function isLightColor(hex: string): boolean {
+  return luminance(normalizeHex(hex, '#000000')) > 0.35;
+}
+/** Keep an intentional color when readable; otherwise blend toward black/white. */
+export function ensureContrast(color: string | undefined | null, bg: string, min = 4.5, fallback?: string): string {
+  const bgHex = normalizeHex(bg, '#080d19');
+  let current = rgb(normalizeHex(color || fallback || readableTextOn(bgHex), readableTextOn(bgHex)));
+  if (contrastRatio(toHex(current), bgHex) >= min) return toHex(current);
+  const target: [number, number, number] = isLightColor(bgHex) ? [0, 0, 0] : [255, 255, 255];
+  for (let i = 0; i < 24 && contrastRatio(toHex(current), bgHex) < min; i++) {
+    current = current.map((v, j) => v + (target[j] - v) * 0.16) as [number, number, number];
+  }
+  return toHex(current);
+}
+export function mutedOn(bg: string): string {
+  return ensureContrast(isLightColor(bg) ? '#78716c' : '#94a3b8', bg, 4.5);
+}
