@@ -4,7 +4,7 @@ import { useAdmin } from '../../AdminApp';
 import {
   CUSTOM_BLOCK_TYPES, DEFAULT_CUSTOMIZATION, FUNCTIONAL_BLOCKS, PAGE_IDS, PAGE_LABELS,
   HEADER_ICONS, SHAPE_KINDS, isCustomBlock, makeBlock, normalizeCustomization, shapeCssVars, variantFromCore,
-  type AppCustomization, type LayoutBlock, type PageId, type ShapeKind, type ThemeMode, type ThemePreference,
+  type AppCustomization, type LayoutBlock, type NewsMode, type PageId, type ShapeKind, type ThemeMode, type ThemePreference,
 } from '../../customization';
 import {
   DEFAULT_BRAND_PRIMARY, DEFAULT_BRAND_SECONDARY, applyBrandTheme, ensureContrast, isLightColor, mutedOn, normalizeHex, readableTextOn,
@@ -90,6 +90,34 @@ const FEATURE_LABELS: Record<string, string> = {
   deposit: 'Deposit feature', withdraw: 'Withdraw commission', support: 'Support / Contact Us',
   holidayPromo: 'Holiday / promo discount',
 };
+
+const NEWS_TYPE_CHOICES: { mode: NewsMode; name: string; hint: string }[] = [
+  { mode: 'scrolling', name: 'Scrolling ticker', hint: 'Text moves sideways, loop' },
+  { mode: 'static', name: 'Static banner', hint: 'Full text stays, wraps' },
+  { mode: 'fade', name: 'Fade / slide', hint: 'Gently fades in and out' },
+  { mode: 'typewriter', name: 'Typewriter', hint: 'Types letter by letter' },
+  { mode: 'pulse', name: 'Pulse', hint: 'Soft blink, still readable' },
+  { mode: 'card', name: 'Announcement card', hint: 'Big card, label on top' },
+  { mode: 'minimal', name: 'Minimal text', hint: 'Text only, no card/badge' },
+  { mode: 'disabled', name: 'Disable / off', hint: 'Hide normal message' },
+];
+function NewsTypeChooser({ value, onChange }: { value: NewsMode; onChange: (m: NewsMode) => void }) {
+  return (
+    <div>
+      <div className="cz-news-types" role="radiogroup" aria-label="NEWS display type">
+        {NEWS_TYPE_CHOICES.map(t => (
+          <button key={t.mode} type="button" role="radio" aria-checked={value === t.mode}
+            className={`cz-news-type${value === t.mode ? ' cz-news-type--active' : ''}${t.mode === 'disabled' ? ' cz-news-type--disabled' : ''}`}
+            onClick={() => onChange(t.mode)}>
+            <b>{value === t.mode ? '✓ ' : ''}{t.name}</b><small>{t.hint}</small>
+          </button>
+        ))}
+      </div>
+      <p className="cz-hint">Disabled hides the normal message. An active holiday still shows as a static SALE banner so customers see the discount.</p>
+    </div>
+  );
+}
+
 const BRAND_PRESETS = [
   { name: 'Primora Gold', primary: '#ffd700', secondary: '#00f5d4' },
   { name: 'Ocean', primary: '#38bdf8', secondary: '#2dd4bf' },
@@ -126,7 +154,7 @@ function syncLegacy(prev: AppCustomization, next: AppCustomization) {
     page: PageId; type: string;
     get: (c: AppCustomization) => boolean; set: (c: AppCustomization, v: boolean) => void;
   }[] = [
-    { page: 'order', type: 'news', get: c => c.news.mode !== 'hidden', set: (c, v) => { c.news.mode = v ? (c.news.mode === 'hidden' ? 'scrolling' : c.news.mode) : 'hidden'; } },
+    { page: 'order', type: 'news', get: c => c.news.mode !== 'disabled', set: (c, v) => { c.news.mode = v ? (c.news.mode === 'disabled' ? 'scrolling' : c.news.mode) : 'disabled'; } },
     { page: 'order', type: 'verify', get: c => !!c.features.verifyPhone, set: (c, v) => { c.features.verifyPhone = v; } },
     { page: 'order', type: 'socials', get: c => !!c.features.categories, set: (c, v) => { c.features.categories = v; } },
     { page: 'order', type: 'topServices', get: c => !!c.features.topServices, set: (c, v) => { c.features.topServices = v; } },
@@ -1295,14 +1323,9 @@ function LegacyPanels({ draft, apply }: {
     <>
       <details className="cz-details">
         <summary>📰 NEWS ticker</summary>
-        <label className="cz-field"><span>Mode</span>
-          <select className="form-input" value={c.news.mode}
-            onChange={e => apply(d => { d.c.news.mode = e.target.value as Draft['c']['news']['mode']; })}>
-            <option value="scrolling">Scrolling</option>
-            <option value="static">Static</option>
-            <option value="hidden">Hidden / remove</option>
-          </select>
-        </label>
+        <div className="cz-field"><span>Display type</span>
+          <NewsTypeChooser value={c.news.mode} onChange={m => apply(d => { d.c.news.mode = m; })} />
+        </div>
         <label className="cz-field"><span>Label</span>
           <input className="form-input" value={c.news.label} maxLength={16}
             onChange={e => apply(d => { d.c.news.label = e.target.value; }, 'news-label')} />
@@ -1311,7 +1334,7 @@ function LegacyPanels({ draft, apply }: {
           <textarea className="form-input" rows={2} value={c.news.text} maxLength={300}
             onChange={e => apply(d => { d.c.news.text = e.target.value; }, 'news-text')} />
         </label>
-        <SliderField label="Scroll speed (seconds)" value={c.news.speed} min={5} max={60} unit="s"
+        <SliderField label="Speed (seconds, scrolling/fade/typewriter)" value={c.news.speed} min={5} max={60} unit="s"
           onChange={v => apply(d => { d.c.news.speed = v; }, 'news-speed')} />
       </details>
 
@@ -1857,18 +1880,19 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
       )}
       {block.type === 'news' && (
         <div className="cz-inline__special">
-          <b>NEWS ticker</b>
+          <b>NEWS display type</b>
+          <NewsTypeChooser value={c.news.mode} onChange={m => actions.apply(d => { d.c.news.mode = m; })} />
           <div className="cz-inline__row">
-            <select className="form-input" aria-label="NEWS mode" value={c.news.mode}
-              onChange={e => actions.apply(d => { d.c.news.mode = e.target.value as Draft['c']['news']['mode']; })}>
-              <option value="scrolling">Scrolling</option><option value="static">Static</option>
-              <option value="hidden">Hidden</option>
-            </select>
             <input className="form-input" aria-label="NEWS label" value={c.news.label} maxLength={16}
               onChange={e => actions.apply(d => { d.c.news.label = e.target.value; }, 'news-label')} />
           </div>
-          <SliderField label="Scroll seconds" value={c.news.speed} min={5} max={60} unit="s"
-            onChange={v => actions.apply(d => { d.c.news.speed = v; }, 'news-speed')} />
+          <textarea className="form-input" aria-label="NEWS text" rows={2} value={c.news.text} maxLength={300}
+            placeholder="Message text (empty uses Marquee Text)"
+            onChange={e => actions.apply(d => { d.c.news.text = e.target.value; }, 'news-text')} />
+          {['scrolling','fade','typewriter'].includes(c.news.mode) && (
+            <SliderField label="Speed (seconds)" value={c.news.speed} min={5} max={60} unit="s"
+              onChange={v => actions.apply(d => { d.c.news.speed = v; }, 'news-speed')} />
+          )}
         </div>
       )}
       {block.type === 'invite' && (
@@ -2426,25 +2450,42 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
     }
     case 'news': {
       const newsText = b.text || c.news.text || `Welcome to ${RESELLER_NAME}`;
-      const isStatic = c.news.mode === 'static';
+      const mode = c.news.mode;
+      const editable = (
+        <EditableText multiline value={newsText}
+          onCommit={v => actions.apply(d => { d.c.news.text = v.slice(0, 300); })} />
+      );
+      if (mode === 'minimal') return (
+        <div className="news-ticker news-ticker--minimal">
+          <span className="news-ticker__text news-ticker__text--static">{editable}</span>
+        </div>
+      );
+      if (mode === 'card') return (
+        <div className="news-ticker news-ticker--card">
+          <span className="news-ticker__badge">
+            <EditableText value={c.news.label || b.label}
+              onCommit={v => actions.apply(d => { d.c.news.label = v.slice(0, 16) || 'NEWS'; })} />
+          </span>
+          <span className="news-ticker__text news-ticker__text--static">{editable}</span>
+        </div>
+      );
+      const wrap = ['static','fade','typewriter','pulse','disabled'].includes(mode);
       return (
-        <div className={`news-ticker${isStatic ? ' news-ticker--static' : ' news-ticker--scrolling'}`}>
+        <div className={`news-ticker news-ticker--${mode}`}>
           <span className="news-ticker__badge">
             <EditableText value={c.news.label || b.label}
               onCommit={v => actions.apply(d => { d.c.news.label = v.slice(0, 16) || 'NEWS'; })} />
           </span>
           <div className="news-ticker__text-wrapper">
-            {isStatic ? (
-              <span className="news-ticker__text news-ticker__text--static">
-                <EditableText multiline value={newsText}
-                  onCommit={v => actions.apply(d => { d.c.news.text = v.slice(0, 300); })} />
+            {wrap ? (
+              <span className={`news-ticker__text news-ticker__text--static news-ticker__text--${mode}`}
+                style={mode === 'fade' ? { animationDuration: `${Math.max(3, Math.min(12, c.news.speed / 2))}s` } : undefined}>
+                {mode === 'disabled' ? 'Disabled: customers will not see this message' : editable}
+                {mode === 'typewriter' && <span aria-hidden="true">|</span>}
               </span>
             ) : (
               <span className="news-ticker__track" style={{ animationDuration: `${Math.max(8, c.news.speed)}s` }}>
-                <span className="news-ticker__text">
-                  <EditableText value={newsText}
-                    onCommit={v => actions.apply(d => { d.c.news.text = v.slice(0, 300); })} />
-                </span>
+                <span className="news-ticker__text">{editable}</span>
                 <span className="news-ticker__text" aria-hidden="true">{newsText}</span>
               </span>
             )}
