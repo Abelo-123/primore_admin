@@ -138,7 +138,7 @@ function defaultBlocks(page: PageId, hidden: string[] = []): LayoutBlock[] {
   });
 }
 
-const defaultPageStyle = (): PageStyle => ({ bg: '', text: '', padding: 16, gap: 12 });
+const defaultPageStyle = (): PageStyle => ({ bg: '', text: '', padding: 0, gap: 0 });
 
 export const DEFAULT_LAYOUT: AppLayout = {
   version: 2,
@@ -258,8 +258,8 @@ function normalizeLayout(input: any, legacy: Omit<AppCustomization, 'layout'>): 
       layout.pageStyles[page] = {
         bg: hexOrEmpty(style.bg),
         text: hexOrEmpty(style.text),
-        padding: clamp(style.padding, 0, 40, 16),
-        gap: clamp(style.gap, 0, 40, 12),
+        padding: clamp(style.padding, 0, 40, 0),
+        gap: clamp(style.gap, 0, 40, 0),
       };
     }
   }
