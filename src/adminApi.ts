@@ -249,6 +249,10 @@ export interface AdminSettings {
   reseller_id?: string;
   reseller_name?: string;
   sms_ethiopia_api_key?: string;
+  low_balance_alert_enabled?: string;
+  low_balance_alert_threshold?: string;
+  low_balance_alert_telegram_id?: string;
+  low_balance_alert_bot_configured?: boolean;
 }
 
 // Settings are scoped by the BACKEND this build points at: its database and
@@ -259,6 +263,10 @@ export interface AdminSettings {
 // preflight would fail.
 export async function getSettings(): Promise<AdminSettings> {
   return adminFetch<AdminSettings>(`/admin/settings?reseller_id=${encodeURIComponent(RESELLER_ID)}`);
+}
+
+export async function sendLowBalanceAlertTest(): Promise<{ success: boolean; message?: string }> {
+  return adminFetch('/admin/reseller/low-balance-alert/test', { method: 'POST', body: JSON.stringify({}) });
 }
 
 export async function updateSetting(key: string, value: string): Promise<{ success: boolean }> {
