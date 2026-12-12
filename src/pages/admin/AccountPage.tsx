@@ -10,6 +10,9 @@ import { useAdmin } from '../../AdminApp';
 function fmtETB(n: number) {
   return n.toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ETB';
 }
+function fmtPercent(n: number | undefined) {
+  return Number.isFinite(Number(n)) ? `${Number(n).toFixed(2)}%` : '—';
+}
 function fmtDate(d: string) {
   return new Date(d).toLocaleDateString('en-ET', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
@@ -550,7 +553,6 @@ export function AccountPage() {
             <div style={{ fontSize: 26, fontWeight: 800, color: '#fff', marginBottom: 16 }}>{fmtETB(status?.reseller_balance || 0)}</div>
           )}
 
-          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 16 }}>Min multiplier: {status?.min_rate_multiplier || '—'}</div>
           <button
             onClick={() => setAddBalanceOpen(true)}
             className="btn btn--primary"
@@ -580,12 +582,16 @@ export function AccountPage() {
         </div>
       </div>
 
-      {/* ── Rate Multiplier Info ── */}
+      {/* ── Profit / Discount Info ── */}
       {status && (
         <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 12, padding: '14px 20px', marginBottom: 24, display: 'flex', gap: 24, alignItems: 'center' }}>
           <div>
-            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4 }}>Your Rate Multiplier</div>
-            <div style={{ fontSize: 18, fontWeight: 700, color: '#6366f1' }}>{status.rate_multiplier}x</div>
+            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4 }}>Profit %</div>
+            <div style={{ fontSize: 18, fontWeight: 700, color: '#6366f1' }}>{fmtPercent(status.profit_percent)}</div>
+          </div>
+          <div>
+            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4 }}>Discount % (of profit only)</div>
+            <div style={{ fontSize: 18, fontWeight: 700, color: '#6366f1' }}>{fmtPercent(status.discount_percent ?? 0)}</div>
           </div>
           <div style={{ marginLeft: 'auto' }}>
             <button onClick={loadAll} style={{ background: 'rgba(255,255,255,0.06)', border: 'none', color: 'rgba(255,255,255,0.5)', borderRadius: 8, padding: '8px 14px', cursor: 'pointer', fontSize: 13 }}>

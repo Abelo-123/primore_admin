@@ -270,12 +270,12 @@ export function ServicesPage() {
             </div>
             
             <div className="form-group">
-              <label className="form-label">Profit Margin (%)</label>
+              <label className="form-label">Profit %</label>
               <input
                 className="form-input"
                 type="number"
                 step="0.1"
-                placeholder="e.g. 10 for 10% markup"
+                placeholder="e.g. 10 for 10% profit"
                 value={profitMargin}
                 onChange={e => setProfitMargin(e.target.value)}
               />

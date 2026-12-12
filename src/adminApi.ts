@@ -218,6 +218,8 @@ export async function resolveDeposit(
 // ─── Settings ───────────────────────────────────────────────────
 
 export interface AdminSettings {
+  profit_percent?: string;
+  // Legacy internal compatibility only; never show these values in the UI.
   rate_multiplier: string;
   min_rate_multiplier?: string;
   reseller_balance?: string;
@@ -248,6 +250,9 @@ export interface ResellerStatus {
   success: boolean;
   reseller_balance: number;
   total_deposit: number;
+  profit_percent?: number;
+  discount_percent?: number;
+  // Legacy internal compatibility only; never show these values in the UI.
   min_rate_multiplier: number;
   rate_multiplier: number;
 }

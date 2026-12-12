@@ -2,6 +2,11 @@ import { useState, useEffect } from 'react';
 import { getSettings, updateSetting, type AdminSettings } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
 
+function formatPercent(value: string | number | undefined): string {
+  const n = Number(value);
+  return Number.isFinite(n) ? `${n.toFixed(2)}%` : '—';
+}
+
 export function SettingsPage() {
   const [settings, setSettings] = useState<AdminSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -52,20 +57,44 @@ export function SettingsPage() {
         <h3 className="settings-card__title">💱 Pricing Configuration</h3>
 
         <SettingRow
-          label="Profit Margin Price Configuration"
-          description="Set your profit margin in percent. This directly determines how much profit you earn on every order."
+          label="Profit %"
+          description="Profit added to your cost on every order. Example: cost 1 ETB with 100% profit charges the customer 2 ETB."
           type="number"
-          value={settings.rate_multiplier}
-          saving={saving === 'rate_multiplier'}
+          value={settings.profit_percent ?? ''}
+          displayValue={formatPercent(settings.profit_percent)}
+          min={0}
+          max={1000}
+          step="any"
+          saving={saving === 'profit_percent'}
           onSave={(val) => {
-            if (isNaN(parseFloat(val)) || parseFloat(val) <= 0) {
-              showToast('error', 'Please enter a valid positive profit margin multiplier.');
-              return;
+            const n = Number(val);
+            if (!Number.isFinite(n) || n < 0 || n > 1000) {
+              showToast('error', 'Please enter Profit % between 0 and 1000.');
+              return false;
             }
-            save('rate_multiplier', val);
+            save('profit_percent', val);
           }}
         />
 
+        <SettingRow
+          label="Discount % (of profit only)"
+          description="Discount taken only from your profit, never from your cost. Customer price cannot go below cost."
+          type="number"
+          value={settings.discount_percent ?? '0'}
+          displayValue={formatPercent(settings.discount_percent ?? '0')}
+          min={0}
+          max={100}
+          step="any"
+          saving={saving === 'discount_percent'}
+          onSave={(val) => {
+            const n = Number(val);
+            if (!Number.isFinite(n) || n < 0 || n > 100) {
+              showToast('error', 'Please enter Discount % between 0 and 100.');
+              return false;
+            }
+            save('discount_percent', val);
+          }}
+        />
 
 
         <SettingRow
@@ -139,14 +168,17 @@ export function SettingsPage() {
 }
 
 // ─── Setting Row with inline edit ───────────────────────────────
-function SettingRow({ label, description, type, value, min, saving, onSave }: {
+function SettingRow({ label, description, type, value, displayValue, min, max, step, saving, onSave }: {
   label: string;
   description: string;
   type: 'text' | 'number';
   value: string;
+  displayValue?: string;
   min?: number;
+  max?: number;
+  step?: string;
   saving: boolean;
-  onSave: (val: string) => void;
+  onSave: (val: string) => boolean | void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
@@ -162,7 +194,7 @@ function SettingRow({ label, description, type, value, min, saving, onSave }: {
         </div>
         {!editing ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--accent)' }}>{value || '—'}</span>
+            <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--accent)' }}>{displayValue || value || '—'}</span>
             <button className="btn btn--secondary btn--sm" onClick={() => setEditing(true)}>Edit</button>
           </div>
         ) : (
@@ -172,12 +204,14 @@ function SettingRow({ label, description, type, value, min, saving, onSave }: {
               type={type}
               value={draft}
               min={min}
+              max={max}
+              step={step}
               onChange={e => setDraft(e.target.value)}
               style={{ width: 150, padding: '6px 10px', fontSize: 13 }}
               autoFocus
-              onKeyDown={e => { if (e.key === 'Enter') { onSave(draft); setEditing(false); } if (e.key === 'Escape') setEditing(false); }}
+              onKeyDown={e => { if (e.key === 'Enter') { if (onSave(draft) !== false) setEditing(false); } if (e.key === 'Escape') setEditing(false); }}
             />
-            <button className="btn btn--primary btn--sm" disabled={saving} onClick={() => { onSave(draft); setEditing(false); }}>
+            <button className="btn btn--primary btn--sm" disabled={saving} onClick={() => { if (onSave(draft) !== false) setEditing(false); }}>
               {saving ? '...' : 'Save'}
             </button>
             <button className="btn btn--secondary btn--sm" onClick={() => { setEditing(false); setDraft(value); }}>✕</button>
