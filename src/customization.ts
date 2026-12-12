@@ -508,6 +508,70 @@ export function variantFromCore(c: AppCustomization, primary: string, secondary:
   const core = structuredClone(c); delete core.appearance;
   return { ...core, brandPrimaryColor: primary, brandSecondaryColor: secondary };
 }
+
+// Published Light variant may contain empty colors/dimensions (defaults,
+// not an explicit admin design). Fill only empty colors with a true light
+// palette and inherit Black proportions when Light still has default
+// dimensions, so Light changes colors only and never looks squeezed.
+// Explicit admin colors/dimensions in either variant are preserved.
+function fillVariantDefaults(v: ThemeVariant, mode: ThemeMode): ThemeVariant {
+  const light = mode === 'light';
+  const pageBg = light ? '#fff7ed' : '#080d19';
+  const pageText = light ? '#1c1917' : '#ffffff';
+  const cardBg = light ? '#ffffff' : '#101827';
+  const border = light ? '#fed7aa' : '#2a3650';
+  const accent = light ? '#b45309' : '#ffd700';
+  const icon = light ? '#0f766e' : '#00f5d4';
+  for (const page of ['order','history','deposit','more'] as PageId[]) {
+    const st = v.layout.pageStyles[page];
+    if (!st.bg) st.bg = pageBg;
+    if (!st.text) st.text = pageText;
+    for (const b of v.layout.pages[page]) {
+      if (!b.colors.text) b.colors.text = isLightHex(b.colors.bg || cardBg) ? '#1c1917' : '#ffffff';
+      if (!b.colors.bg && !['header','text','spacer','divider'].includes(b.type)) b.colors.bg = cardBg;
+      if (!b.colors.border && !['header','text','spacer','divider'].includes(b.type)) b.colors.border = border;
+      if (!b.colors.accent) b.colors.accent = accent;
+      if (!b.colors.icon) b.colors.icon = icon;
+    }
+  }
+  v.socials = v.socials.map(x => ({ ...x,
+    bgColor: x.bgColor || (light ? '#fff7ed' : '#101827'),
+    textColor: x.textColor || (isLightHex(x.bgColor || (light ? '#fff7ed' : '#101827')) ? '#1c1917' : '#ffffff') }));
+  v.tabs = v.tabs.map(t => ({ ...t,
+    bgColor: t.bgColor || (light ? '#ffffff' : '#0d1526'),
+    textColor: t.textColor || (isLightHex(t.bgColor || (light ? '#ffffff' : '#0d1526')) ? '#57534e' : '#94a3b8'),
+    activeColor: t.activeColor || (light ? '#9a3412' : '#00f5d4'),
+    iconColor: t.iconColor || (light ? '#0f766e' : '#00f5d4') }));
+  if (!v.header.name.color) v.header.name.color = pageText;
+  if (!v.header.balance.color) v.header.balance.color = light ? '#78716c' : '#94a3b8';
+  if (!v.header.notifications.color) v.header.notifications.color = pageText;
+  if (!v.header.notifications.bgColor) v.header.notifications.bgColor = cardBg;
+  if (!v.header.search.color) v.header.search.color = icon;
+  if (!v.header.search.bgColor) v.header.search.bgColor = cardBg;
+  return v;
+}
+function syncDefaultLightDimensions(light: ThemeVariant, dark: ThemeVariant) {
+  for (const page of ['order','history','deposit','more'] as PageId[]) {
+    const ls = light.layout.pageStyles[page]; const ds = dark.layout.pageStyles[page];
+    if (!ls.padding && ds.padding) ls.padding = ds.padding;
+    if (!ls.gap && ds.gap) ls.gap = ds.gap;
+    const used = new Set<number>();
+    for (const b of light.layout.pages[page]) {
+      const idx = dark.layout.pages[page].findIndex((d,i) => !used.has(i) && d.type === b.type);
+      if (idx < 0) continue; used.add(idx);
+      const d = dark.layout.pages[page][idx];
+      const isDefault = b.font === 14 && !b.padding && !b.margin && !b.radius && !b.height;
+      if (isDefault) { b.font=d.font; b.padding=d.padding; b.margin=d.margin; b.radius=d.radius; b.height=d.height; b.width=d.width; }
+    }
+  }
+  for (const t of light.tabs) {
+    const d = dark.tabs.find(x => x.id === t.id);
+    if (!d) continue;
+    if (t.font === 12 && d.font !== 12) t.font = d.font;
+    if ((!t.height || t.height <= 56) && d.height > t.height) t.height = d.height;
+  }
+}
+
 export function normalizeCustomization(input: any): AppCustomization {
   const core = normalizeCustomizationCore(input);
   const appearanceIn = (input && typeof input === 'object' && input.appearance) || {};
@@ -519,10 +583,9 @@ export function normalizeCustomization(input: any): AppCustomization {
     return variantFromCore(vc, hexOrEmpty(raw.brandPrimaryColor ?? raw.brand_primary_color) || fallback.brandPrimaryColor,
       hexOrEmpty(raw.brandSecondaryColor ?? raw.brand_secondary_color) || fallback.brandSecondaryColor);
   };
-  core.appearance = {
-    mode,
-    dark: normalizeVariant(appearanceIn.dark, legacyLight ? recolorVariant(core, 'dark') : variantFromCore(core, '#ffd700', '#00f5d4')),
-    light: normalizeVariant(appearanceIn.light, legacyLight ? variantFromCore(core, '#b45309', '#0f766e') : recolorVariant(core, 'light')),
-  };
+  const dark = fillVariantDefaults(normalizeVariant(appearanceIn.dark, legacyLight ? recolorVariant(core, 'dark') : variantFromCore(core, '#ffd700', '#00f5d4')), 'dark');
+  const light = fillVariantDefaults(normalizeVariant(appearanceIn.light, legacyLight ? variantFromCore(core, '#b45309', '#0f766e') : recolorVariant(core, 'light')), 'light');
+  syncDefaultLightDimensions(light, dark);
+  core.appearance = { mode, dark, light };
   return core;
 }
