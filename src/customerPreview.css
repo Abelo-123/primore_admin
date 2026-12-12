@@ -932,8 +932,8 @@
 .cz-customer .order-page-wrapper, .cz-customer .history-page, .cz-customer .deposit-page-wrapper, .cz-customer .more-page {
   color: var(--page-text, #fff);
 }
-.cz-customer .global-header__name { color: var(--block-text, var(--page-text, #fff)) !important; }
-.cz-customer .global-header__balance { color: var(--page-muted, #8e9aaf) !important; }
+.cz-customer .global-header__name { color: var(--block-text, var(--page-text, #fff)); }
+.cz-customer .global-header__balance { color: var(--page-muted, #8e9aaf); }
 .cz-customer .global-header__action-btn {
   background: var(--page-icon-bg, rgba(18,26,43,.72)) !important;
   border: 1px solid var(--page-border, rgba(255,255,255,.12)) !important;
@@ -981,3 +981,15 @@
 }
 .cz-customer .selection-section input::placeholder, .cz-customer .order-page-wrapper input::placeholder, .cz-customer .history-page input::placeholder, .cz-customer .deposit-page-wrapper input::placeholder, .cz-customer .more-page input::placeholder { color: var(--page-card-muted, #94a3b8) !important; opacity: 1; }
 .cz-customer .bottom-nav__icon { font-weight: 700; }
+
+/* Header profile element customization (exact customer parity) */
+.cz-customer .global-header--custom{flex-direction:column;align-items:stretch;justify-content:flex-start}
+.cz-customer .global-header__row{display:flex;align-items:center;gap:8px;width:100%;min-width:0}
+.cz-customer .global-header__row .global-header__info{flex:1 1 auto;min-width:0}
+.cz-customer .global-header__below{margin-top:4px}
+.cz-customer .global-header__verified-corner{position:absolute;right:-4px;bottom:-4px;display:inline-flex;z-index:2}
+.cz-customer .global-header__verified-badge svg{stroke:currentColor}
+.cz-customer .global-header__custom-btn{border:1px solid var(--page-border,rgba(255,255,255,.12));background:var(--page-icon-bg,rgba(18,26,43,.72));color:var(--block-icon,var(--page-text,#cbd5e1));border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 8px;flex:0 0 auto;box-sizing:border-box}
+.cz-customer .global-header__custom-label{font-size:11px;font-weight:700;white-space:nowrap}
+.cz-customer .cz-header-el{cursor:pointer;border-radius:10px}
+.cz-customer .cz-header-el--selected{outline:2px solid var(--brand-secondary,#00f5d4);outline-offset:2px}
