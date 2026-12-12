@@ -2023,9 +2023,9 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
     <div className="cz-phone">
       <div className="cz-phone__notch" />
       <div className="cz-phone__status"><span>9:41</span><span>{RESELLER_NAME}</span><span>▂▄▆</span></div>
-      <div ref={screenRef} className="cz-phone__screen cz-customer" style={{
-        background: style.bg || '#080d19',
-        color: ensureContrast(style.text, style.bg || '#080d19', 4.5, readableTextOn(style.bg || '#080d19')),
+      <div ref={screenRef} data-theme={draft.editingMode} className="cz-phone__screen cz-customer" style={{
+        background: style.bg || (draft.editingMode === 'light' ? '#fff7ed' : '#080d19'),
+        color: ensureContrast(style.text, style.bg || (draft.editingMode === 'light' ? '#fff7ed' : '#080d19'), 4.5, readableTextOn(style.bg || '#080d19')),
         padding: style.padding ? `${Math.min(style.padding, 12)}px 0` : 0, gap: style.gap || 0,
         ['--sim-bg' as any]: style.bg || '#080d19',
         ['--sim-text' as any]: ensureContrast(style.text, style.bg || '#080d19', 4.5, readableTextOn(style.bg || '#080d19')),
