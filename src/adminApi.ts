@@ -230,6 +230,8 @@ export interface AdminSettings {
   user_can_order: string;
   marquee_text: string;
   top_services_ids: string;
+  brand_primary_color?: string;
+  brand_secondary_color?: string;
   sms_ethiopia_api_key?: string;
 }
 
