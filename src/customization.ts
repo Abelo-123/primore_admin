@@ -13,6 +13,36 @@ export interface TabCustom {
   font: number; height: number;
 }
 export type PageId = 'order' | 'history' | 'deposit' | 'more';
+
+export const SHAPE_KINDS = ['circle','hexagon','square','rounded','pill','diamond','squircle','blob','arch'] as const;
+export type ShapeKind = typeof SHAPE_KINDS[number];
+export interface ShapeCustom { social: ShapeKind; header: ShapeKind; tab: ShapeKind; button: ShapeKind; card: ShapeKind }
+export const DEFAULT_SHAPES: ShapeCustom = { social:'circle', header:'circle', tab:'pill', button:'pill', card:'rounded' };
+export const HISTORY_TEMPLATES = ['table','classic','cards','compact','timeline','chips','grouped','grid','minimal','detailed'] as const;
+export type HistoryTemplate = typeof HISTORY_TEMPLATES[number];
+export function normalizeShapes(raw:any, base:ShapeCustom=DEFAULT_SHAPES):ShapeCustom {
+  const pick=(v:any,fb:ShapeKind)=>SHAPE_KINDS.includes(v)?v:fb;
+  const r=raw&&typeof raw==='object'?raw:{};
+  return {social:pick(r.social,base.social),header:pick(r.header,base.header),tab:pick(r.tab,base.tab),button:pick(r.button,base.button),card:pick(r.card,base.card)};
+}
+export function normalizeHistoryTemplate(raw:any,base:HistoryTemplate='table'):HistoryTemplate {
+  return HISTORY_TEMPLATES.includes(raw)?raw:base;
+}
+const SHAPE_CSS:Record<ShapeKind,{radius:string;clip:string}> = {
+  circle:{radius:'50%',clip:'none'}, hexagon:{radius:'0',clip:'polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)'},
+  square:{radius:'0',clip:'none'}, rounded:{radius:'14px',clip:'none'}, pill:{radius:'999px',clip:'none'},
+  diamond:{radius:'0',clip:'polygon(50% 0,100% 50%,50% 100%,0 50%)'}, squircle:{radius:'38%',clip:'none'},
+  blob:{radius:'58% 42% 55% 45% / 55% 48% 52% 45%',clip:'none'}, arch:{radius:'999px 999px 14px 14px',clip:'none'},
+};
+export function shapeCssVars(shapes:ShapeCustom):Record<string,string> {
+  const out:Record<string,string>={};
+  (Object.keys(DEFAULT_SHAPES) as (keyof ShapeCustom)[]).forEach(k=>{
+    out[`--shape-${k}-radius`]=SHAPE_CSS[shapes[k]].radius;
+    out[`--shape-${k}-clip`]=SHAPE_CSS[shapes[k]].clip;
+  });
+  return out;
+}
+
 export const PAGE_IDS: PageId[] = ['order', 'history', 'deposit', 'more'];
 export const PAGE_LABELS: Record<PageId, string> = {
   order: 'Order', history: 'History', deposit: 'Deposit', more: 'More',
@@ -40,6 +70,8 @@ export interface AppLayout {
   version: 2;
   pages: Record<PageId, LayoutBlock[]>;
   pageStyles: Record<PageId, PageStyle>;
+  /** True only after admin explicitly reorders Order blocks. */
+  orderCustomized: boolean;
 }
 export type ThemeMode = 'dark' | 'light';
 export type ThemePreference = 'system' | ThemeMode;
@@ -72,6 +104,8 @@ export interface AppCustomization {
   profileButton: { visible: boolean; label: string; action: string; url: string; icon: string };
   header: HeaderCustom;
   invite: { enabled: boolean; label: string; rewardText: string };
+  shapes: ShapeCustom;
+  historyTemplate: HistoryTemplate;
   features: Record<string, boolean>;
   layout: AppLayout;
 }
@@ -167,6 +201,7 @@ const defaultPageStyle = (): PageStyle => ({ bg: '', text: '', padding: 0, gap: 
 
 export const DEFAULT_LAYOUT: AppLayout = {
   version: 2,
+  orderCustomized: false,
   pages: {
     order: defaultBlocks('order', ['topServices']),
     history: defaultBlocks('history'),
@@ -210,6 +245,8 @@ export const DEFAULT_CUSTOMIZATION: AppCustomization = {
     customItems: [],
   },
   invite: { enabled: true, label: 'Invite Friends', rewardText: '' },
+  shapes: { ...DEFAULT_SHAPES },
+  historyTemplate: 'table',
   features: {
     verifyPhone: true, search: true, notifications: true, categories: true,
     topServices: true, historyFilters: true, deposit: true, withdraw: true,
@@ -268,6 +305,17 @@ function normalizeBlock(raw: any, page: PageId): LayoutBlock | null {
   };
 }
 
+const DEFAULT_ORDER_TYPES = ['header', 'news', 'verify', 'socials', 'category', 'service', 'orderForm', 'topServices'];
+/** Template/default layouts always put socials before Category/Service.
+ *  Only an explicit admin reorder (orderCustomized) may change that. */
+export function canonicalOrderBlocks(blocks: LayoutBlock[]): LayoutBlock[] {
+  const functional = DEFAULT_ORDER_TYPES
+    .map(type => blocks.find(b => b.type === type))
+    .filter(Boolean) as LayoutBlock[];
+  let i = 0;
+  return blocks.map(b => DEFAULT_ORDER_TYPES.includes(b.type) ? functional[i++] : b);
+}
+
 function normalizeLayout(input: any, legacy: Omit<AppCustomization, 'layout' | 'appearance'>): AppLayout {
   const layout = structuredClone(DEFAULT_LAYOUT);
   const hasLayout = input && typeof input === 'object' && input.pages && typeof input.pages === 'object';
@@ -311,6 +359,8 @@ function normalizeLayout(input: any, legacy: Omit<AppCustomization, 'layout' | '
       };
     }
   }
+  layout.orderCustomized = input.orderCustomized === true;
+  if (!layout.orderCustomized) layout.pages.order = canonicalOrderBlocks(layout.pages.order);
   return layout;
 }
 
@@ -405,6 +455,8 @@ function normalizeCustomizationCore(input: any): AppCustomization {
     },
     profileButton: { ...d.profileButton, ...(input.profileButton || {}) },
     header: normalizeHeader(input.header),
+    shapes: normalizeShapes(input.shapes),
+    historyTemplate: normalizeHistoryTemplate(input.historyTemplate),
     invite: { ...d.invite, ...(input.invite || {}) },
     features: { ...d.features, ...(input.features || {}) },
   };
