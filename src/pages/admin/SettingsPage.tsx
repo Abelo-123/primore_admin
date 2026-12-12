@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { getAdminToken, getSettings, setAdminToken, updateSetting, type AdminSettings } from '../../adminApi';
+import { getAdminToken, getSettings, sendLowBalanceAlertTest, setAdminToken, updateSetting, type AdminSettings } from '../../adminApi';
 import { RESELLER_ID, RESELLER_NAME, serverResellerMismatch } from '../../reseller';
 import { useAdmin } from '../../AdminApp';
 
@@ -134,6 +134,78 @@ export function SettingsPage() {
         </p>
         <button type="button" className="btn btn--primary" onClick={() => navigate('customization')}>
           Open Customization builder →
+        </button>
+      </div>
+
+
+      {/* Low balance Telegram alert */}
+      <div className="settings-card">
+        <h3 className="settings-card__title">🔔 Low Balance Telegram Alert</h3>
+        <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 8, lineHeight: 1.55 }}>
+          When your reseller balance is used and falls below your minimum, the system sends
+          one Telegram message to you. It will not repeat until your balance goes back above
+          the minimum and falls below it again.
+          {settings.low_balance_alert_bot_configured === false
+            ? ' Telegram sending is currently blocked: BOT_TOKEN is not set on the backend yet.'
+            : ''}
+        </p>
+        <SettingToggle
+          label="Alert me on Telegram"
+          description="Send a Telegram message when the reseller balance falls below the minimum."
+          checked={settings.low_balance_alert_enabled !== '0'}
+          saving={saving === 'low_balance_alert_enabled'}
+          onToggle={(val) => save('low_balance_alert_enabled', val ? '1' : '0')}
+        />
+        <SettingRow
+          label="Alert minimum (ETB)"
+          description="Example: 100 means you are alerted when the balance goes below 100 ETB."
+          type="number"
+          value={settings.low_balance_alert_threshold ?? '100'}
+          displayValue={`${Number(settings.low_balance_alert_threshold ?? 100).toFixed(2)} ETB`}
+          min={0}
+          step="any"
+          saving={saving === 'low_balance_alert_threshold'}
+          onSave={(val) => {
+            const n = Number(val);
+            if (!Number.isFinite(n) || n < 0) {
+              showToast('error', 'Please enter an alert minimum of 0 ETB or more.');
+              return false;
+            }
+            save('low_balance_alert_threshold', val);
+          }}
+        />
+        <SettingRow
+          label="Your Telegram ID"
+          description="Your own Telegram user ID (numbers only). Open the Primora bot and press Start first, so the bot can message you. Ask @userinfobot on Telegram if you do not know your ID."
+          type="text"
+          value={settings.low_balance_alert_telegram_id ?? ''}
+          saving={saving === 'low_balance_alert_telegram_id'}
+          onSave={(val) => {
+            const v = val.trim();
+            if (v !== '' && !/^-?\d{5,20}$/.test(v)) {
+              showToast('error', 'Telegram ID must be numbers only.');
+              return false;
+            }
+            save('low_balance_alert_telegram_id', v);
+          }}
+        />
+        <button
+          type="button"
+          className="btn btn--primary"
+          disabled={saving === 'low_balance_test'}
+          onClick={async () => {
+            setSaving('low_balance_test');
+            try {
+              const r = await sendLowBalanceAlertTest();
+              showToast('success', r.message || 'Test alert sent to your Telegram');
+            } catch (err: any) {
+              showToast('error', err.message || 'Test alert failed');
+            } finally {
+              setSaving(null);
+            }
+          }}
+        >
+          {saving === 'low_balance_test' ? 'Sending…' : 'Send test alert'}
         </button>
       </div>
 
