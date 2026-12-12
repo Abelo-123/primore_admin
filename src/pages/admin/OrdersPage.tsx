@@ -36,7 +36,7 @@ export function ExpandableLink({ url }: { url: string }) {
           type="button"
           onClick={() => setExpanded(!expanded)}
           style={{
-            background: 'rgba(99,102,241,0.15)',
+            background: 'var(--accent-glow)',
             border: 'none',
             color: 'var(--accent)',
             fontSize: 10,

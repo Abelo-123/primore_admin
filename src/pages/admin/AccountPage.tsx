@@ -25,7 +25,7 @@ function StatusBadge({ status }: { status: string }) {
     success: { bg: 'rgba(34,197,94,0.15)', color: '#22c55e', label: '✅ Success' },
     completed: { bg: 'rgba(34,197,94,0.15)', color: '#22c55e', label: '✅ Completed' },
     failed: { bg: 'rgba(239,68,68,0.15)', color: '#ef4444', label: '❌ Failed' },
-    initiated: { bg: 'rgba(99,102,241,0.15)', color: '#6366f1', label: '🔗 Initiated' },
+    initiated: { bg: 'var(--accent-glow)', color: 'var(--accent)', label: '🔗 Initiated' },
   };
   const s = map[status?.toLowerCase()] || { bg: 'rgba(255,255,255,0.07)', color: '#aaa', label: status };
   return (
@@ -287,7 +287,7 @@ function AddBalanceModal({ open, onClose, onSuccess }: { open: boolean; onClose:
             ))}
           </div>
 
-          <div style={{ background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.25)', borderRadius: 10, padding: '12px 16px', marginBottom: 24, fontSize: 13, color: 'rgba(255,255,255,0.65)' }}>
+          <div style={{ background: 'var(--accent-glow-soft)', border: '1px solid var(--accent-glow)', borderRadius: 10, padding: '12px 16px', marginBottom: 24, fontSize: 13, color: 'rgba(255,255,255,0.65)' }}>
             ℹ️ After clicking Pay, a Chapa payment page will open in a new tab. Complete the payment, and we will verify it automatically.
           </div>
 
@@ -308,7 +308,7 @@ function AddBalanceModal({ open, onClose, onSuccess }: { open: boolean; onClose:
 
           <h4 style={{ color: '#fff', marginBottom: 8, fontSize: 18, fontWeight: 700 }}>Verifying Payment</h4>
           <p style={{ color: 'rgba(255,255,255,0.55)', fontSize: 13, lineHeight: 1.6, marginBottom: 20 }}>
-            Checking your payment of <strong style={{ color: '#6366f1' }}>{fmtETB(parseFloat(amount || '0'))}</strong>.<br />
+            Checking your payment of <strong style={{ color: 'var(--accent)' }}>{fmtETB(parseFloat(amount || '0'))}</strong>.<br />
             This will update automatically once Chapa confirms.
           </p>
 
@@ -316,7 +316,7 @@ function AddBalanceModal({ open, onClose, onSuccess }: { open: boolean; onClose:
             <div style={{
               height: '100%',
               width: `${(timeLeft / 45) * 100}%`,
-              background: 'linear-gradient(90deg, #6366f1 0%, #a855f7 100%)',
+              background: 'var(--accent-gradient)',
               transition: 'width 1s linear',
               borderRadius: 4
             }}></div>
@@ -324,8 +324,8 @@ function AddBalanceModal({ open, onClose, onSuccess }: { open: boolean; onClose:
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'rgba(255,255,255,0.4)', marginBottom: 24 }}>
             <span>{timeLeft > 0 ? `Auto-checking in ${timeLeft}s...` : 'Checking final confirmation...'}</span>
-            <span style={{ color: '#6366f1', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: 4 }}>
-              <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#6366f1', display: 'inline-block' }}></span>
+            <span style={{ color: 'var(--accent)', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent)', display: 'inline-block' }}></span>
               Live
             </span>
           </div>
@@ -534,8 +534,8 @@ export function AccountPage() {
 
   const tabStyle = (active: boolean): React.CSSProperties => ({
     padding: '10px 20px', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer', border: 'none',
-    background: active ? 'rgba(99,102,241,0.25)' : 'transparent',
-    color: active ? '#818cf8' : 'rgba(255,255,255,0.45)',
+    background: active ? 'var(--accent-glow)' : 'transparent',
+    color: active ? 'var(--accent-hover)' : 'rgba(255,255,255,0.45)',
     transition: 'all 0.2s',
   });
 
@@ -545,7 +545,7 @@ export function AccountPage() {
       {/* ── Balance Cards ── */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 24 }}>
         {/* Reseller Balance */}
-        <div style={{ background: 'linear-gradient(135deg, rgba(99,102,241,0.25), rgba(168,85,247,0.15))', border: '1px solid rgba(99,102,241,0.4)', borderRadius: 16, padding: '22px 24px' }}>
+        <div style={{ background: 'linear-gradient(135deg, var(--accent-glow), var(--secondary-glow))', border: '1px solid var(--border-active)', borderRadius: 16, padding: '22px 24px' }}>
           <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)', marginBottom: 8, fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase' }}>💼 Reseller Balance</div>
           {loadingStatus ? (
             <div style={{ height: 32, background: 'rgba(255,255,255,0.07)', borderRadius: 6, marginBottom: 16 }} />
@@ -587,11 +587,11 @@ export function AccountPage() {
         <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 12, padding: '14px 20px', marginBottom: 24, display: 'flex', gap: 24, alignItems: 'center' }}>
           <div>
             <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4 }}>Profit %</div>
-            <div style={{ fontSize: 18, fontWeight: 700, color: '#6366f1' }}>{fmtPercent(status.profit_percent)}</div>
+            <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--accent)' }}>{fmtPercent(status.profit_percent)}</div>
           </div>
           <div>
             <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4 }}>Discount % (of profit only)</div>
-            <div style={{ fontSize: 18, fontWeight: 700, color: '#6366f1' }}>{fmtPercent(status.discount_percent ?? 0)}</div>
+            <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--accent)' }}>{fmtPercent(status.discount_percent ?? 0)}</div>
           </div>
           <div style={{ marginLeft: 'auto' }}>
             <button onClick={loadAll} style={{ background: 'rgba(255,255,255,0.06)', border: 'none', color: 'rgba(255,255,255,0.5)', borderRadius: 8, padding: '8px 14px', cursor: 'pointer', fontSize: 13 }}>
@@ -658,7 +658,7 @@ export function AccountPage() {
                   <span>🏦 {w.bank_name}</span>
                   <span>💳 {w.account_number}</span>
                   {w.account_name && <span>👤 {w.account_name}</span>}
-                  {w.joadmin_request_id && <span style={{ color: 'rgba(99,102,241,0.7)' }}>JO-REQ #{w.joadmin_request_id}</span>}
+                  {w.joadmin_request_id && <span style={{ color: 'var(--accent)' }}>JO-REQ #{w.joadmin_request_id}</span>}
                 </div>
               </div>
             ))

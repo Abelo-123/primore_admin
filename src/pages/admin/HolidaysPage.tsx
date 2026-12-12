@@ -138,8 +138,8 @@ export function HolidaysPage() {
       {/* ─── Active Promotion Banner ─────────────────────────────── */}
       {activeHoliday ? (
         <div style={{
-          background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.25), rgba(168, 85, 247, 0.25))',
-          border: '1px solid rgba(168, 85, 247, 0.4)',
+          background: 'linear-gradient(135deg, var(--accent-glow), var(--secondary-glow))',
+          border: '1px solid var(--border-active)',
           borderRadius: 16,
           padding: '20px 24px',
           display: 'flex',
@@ -147,22 +147,22 @@ export function HolidaysPage() {
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: 16,
-          boxShadow: '0 8px 32px rgba(99, 102, 241, 0.15)',
+          boxShadow: '0 8px 32px var(--accent-glow)',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
             <div style={{
               width: 52,
               height: 52,
               borderRadius: 14,
-              background: 'linear-gradient(135deg, #6366f1, #a855f7)',
+              background: 'var(--accent-gradient)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               fontSize: 26,
-              boxShadow: '0 4px 14px rgba(99, 102, 241, 0.4)'
+              boxShadow: 'var(--shadow-glow)'
             }}>🎉</div>
             <div>
-              <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#a855f7' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--brand-secondary)' }}>
                 CURRENTLY ACTIVE PROMOTION
               </div>
               <h2 style={{ fontSize: 20, fontWeight: 800, margin: '2px 0 4px 0', color: '#fff' }}>
@@ -284,10 +284,10 @@ export function HolidaysPage() {
                 key={h.id}
                 style={{
                   background: h.status === 'active'
-                    ? 'linear-gradient(135deg, rgba(99, 102, 241, 0.15), rgba(168, 85, 247, 0.15))'
+                    ? 'linear-gradient(135deg, var(--accent-glow), var(--secondary-glow))'
                     : 'rgba(255, 255, 255, 0.03)',
                   border: h.status === 'active'
-                    ? '1px solid rgba(168, 85, 247, 0.5)'
+                    ? '1px solid var(--brand-secondary)'
                     : '1px solid rgba(255, 255, 255, 0.08)',
                   borderRadius: 14,
                   padding: 20,
@@ -296,7 +296,7 @@ export function HolidaysPage() {
                   justifyContent: 'space-between',
                   gap: 16,
                   transition: 'all 0.2s ease',
-                  boxShadow: h.status === 'active' ? '0 4px 20px rgba(99, 102, 241, 0.2)' : 'none'
+                  boxShadow: h.status === 'active' ? '0 4px 20px var(--accent-glow)' : 'none'
                 }}
               >
                 <div>
@@ -306,8 +306,8 @@ export function HolidaysPage() {
                       fontWeight: 700,
                       padding: '3px 8px',
                       borderRadius: 6,
-                      background: h.category === 'ethiopian' ? 'rgba(99, 102, 241, 0.2)' : h.category === 'international' ? 'rgba(168, 85, 247, 0.2)' : 'rgba(255, 255, 255, 0.1)',
-                      color: h.category === 'ethiopian' ? '#818cf8' : h.category === 'international' ? '#c084fc' : '#e2e8f0',
+                      background: h.category === 'ethiopian' ? 'var(--accent-glow)' : h.category === 'international' ? 'var(--secondary-glow)' : 'rgba(255, 255, 255, 0.1)',
+                      color: h.category === 'ethiopian' ? 'var(--accent-hover)' : h.category === 'international' ? 'var(--accent-hover)' : '#e2e8f0',
                       textTransform: 'uppercase',
                       letterSpacing: '0.05em'
                     }}>
@@ -404,8 +404,8 @@ export function HolidaysPage() {
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 padding: '12px 16px',
-                background: h.status === 'active' ? 'rgba(99,102,241,0.15)' : 'rgba(0,0,0,0.2)',
-                borderLeft: `4px solid ${h.category === 'ethiopian' ? '#6366f1' : h.category === 'international' ? '#a855f7' : '#ec4899'}`,
+                background: h.status === 'active' ? 'var(--accent-glow)' : 'rgba(0,0,0,0.2)',
+                borderLeft: `4px solid ${h.category === 'ethiopian' ? 'var(--accent)' : h.category === 'international' ? 'var(--brand-secondary)' : 'var(--brand-primary)'}`,
                 borderRadius: 8
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>

@@ -1,28 +1,7 @@
 import { useState, useEffect } from 'react';
 import { getSettings, updateSetting, type AdminSettings } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
-import { CustomizationCard } from './CustomizationCard';
 
-const DEFAULT_BRAND_PRIMARY = '#ffd700';
-const DEFAULT_BRAND_SECONDARY = '#00f5d4';
-const BRAND_PRESETS = [
-  { name: 'Primora Gold', primary: '#ffd700', secondary: '#00f5d4' },
-  { name: 'Royal Purple', primary: '#a855f7', secondary: '#22d3ee' },
-  { name: 'Ocean', primary: '#38bdf8', secondary: '#2dd4bf' },
-  { name: 'Emerald', primary: '#22c55e', secondary: '#facc15' },
-  { name: 'Sunset', primary: '#fb7185', secondary: '#f59e0b' },
-  { name: 'Mono Silver', primary: '#e5e7eb', secondary: '#94a3b8' },
-];
-function normalizeHex(value: string | undefined, fallback: string): string {
-  const v = (value || '').trim().toLowerCase();
-  return /^#[0-9a-f]{6}$/.test(v) ? v : fallback;
-}
-function readableText(hex: string): string {
-  const c = normalizeHex(hex, '#000000');
-  const [r, g, b] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255);
-  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return lum > 0.55 ? '#080d19' : '#ffffff';
-}
 function formatPercent(value: string | number | undefined): string {
   const n = Number(value);
   return Number.isFinite(n) ? `${n.toFixed(2)}%` : '—';
@@ -32,7 +11,7 @@ export function SettingsPage() {
   const [settings, setSettings] = useState<AdminSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<string | null>(null);
-  const { showToast } = useAdmin();
+  const { showToast, navigate } = useAdmin();
 
   useEffect(() => { loadSettings(); }, []);
 
@@ -128,23 +107,17 @@ export function SettingsPage() {
         />
       </div>
 
-      <BrandColorsCard
-        primary={normalizeHex(settings.brand_primary_color, DEFAULT_BRAND_PRIMARY)}
-        secondary={normalizeHex(settings.brand_secondary_color, DEFAULT_BRAND_SECONDARY)}
-        saving={saving}
-        onSave={async (primary, secondary) => {
-          await save('brand_primary_color', primary);
-          await save('brand_secondary_color', secondary);
-        }}
-      />
-
-      <CustomizationCard
-        customization={settings.customization}
-        primary={normalizeHex(settings.brand_primary_color, DEFAULT_BRAND_PRIMARY)}
-        secondary={normalizeHex(settings.brand_secondary_color, DEFAULT_BRAND_SECONDARY)}
-        saving={saving === 'app_customization'}
-        onSave={(value) => save('app_customization', value)}
-      />
+      <div className="settings-card">
+        <h3 className="settings-card__title">🎨 App Customization &amp; Brand Colors</h3>
+        <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 16, lineHeight: 1.55 }}>
+          Social buttons, bottom tabs, NEWS ticker, page blocks, text, sizes and colors,
+          plus the brand primary/secondary colors for the customer app and this admin panel,
+          are now designed in the Customization builder with a live phone simulation.
+        </p>
+        <button type="button" className="btn btn--primary" onClick={() => navigate('customization')}>
+          Open Customization builder →
+        </button>
+      </div>
 
       {/* App Control */}
       <div className="settings-card">
@@ -206,60 +179,6 @@ export function SettingsPage() {
   );
 }
 
-
-function BrandColorsCard({ primary, secondary, saving, onSave }: {
-  primary: string; secondary: string; saving: string | null;
-  onSave: (primary: string, secondary: string) => Promise<void>;
-}) {
-  const [draftPrimary, setDraftPrimary] = useState(primary);
-  const [draftSecondary, setDraftSecondary] = useState(secondary);
-  useEffect(() => { setDraftPrimary(primary); setDraftSecondary(secondary); }, [primary, secondary]);
-  const valid = /^#[0-9a-f]{6}$/i.test(draftPrimary) && /^#[0-9a-f]{6}$/i.test(draftSecondary);
-  const busy = saving === 'brand_primary_color' || saving === 'brand_secondary_color';
-  const colorField = (label: string, description: string, value: string, setValue: (v: string) => void) => (
-    <div style={{ flex: '1 1 220px' }}>
-      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>{label}</div>
-      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>{description}</div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <input type="color" aria-label={label} value={normalizeHex(value, '#000000')} onChange={e => setValue(e.target.value)} style={{ width: 52, height: 40, padding: 2, border: '1px solid var(--border-color)', borderRadius: 10, background: 'transparent', cursor: 'pointer' }} />
-        <input className="form-input" aria-label={`${label} hex`} value={value} maxLength={7} onChange={e => setValue(e.target.value.toLowerCase())} style={{ width: 110, padding: '8px 10px', fontSize: 13, textTransform: 'lowercase' }} />
-        <span style={{ width: 28, height: 28, borderRadius: '50%', background: normalizeHex(value, '#000000'), border: '2px solid rgba(255,255,255,.25)' }} />
-      </div>
-    </div>
-  );
-  return (
-    <div className="settings-card">
-      <h3 className="settings-card__title">🎨 Brand Colors</h3>
-      <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 16 }}>Choose the two colors customers see in the Mini App. Primary is used for Add Funds and avatar ring. Secondary/tech color is used for NEWS, active tabs and highlights.</p>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18 }}>
-        {colorField('Primary color', 'Yellow/gold by default. Buttons, Add Funds, avatar ring.', draftPrimary, setDraftPrimary)}
-        {colorField('Secondary / tech color', 'NEWS mint/teal by default. NEWS badge, active tab, highlights.', draftSecondary, setDraftSecondary)}
-      </div>
-      <div style={{ marginTop: 18, padding: 14, borderRadius: 14, background: '#080d19', border: '1px solid var(--border-color)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <span style={{ width: 42, height: 42, borderRadius: '50%', border: `3px solid ${normalizeHex(draftPrimary, DEFAULT_BRAND_PRIMARY)}`, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 800 }}>P</span>
-          <button type="button" style={{ border: `1px solid ${normalizeHex(draftPrimary, DEFAULT_BRAND_PRIMARY)}`, color: normalizeHex(draftPrimary, DEFAULT_BRAND_PRIMARY), background: 'transparent', borderRadius: 999, padding: '7px 14px', fontWeight: 800 }}>+ ADD FUNDS</button>
-          <span style={{ color: normalizeHex(draftSecondary, DEFAULT_BRAND_SECONDARY), fontWeight: 900, letterSpacing: '.08em' }}>NEWS</span>
-          <button type="button" style={{ border: 0, borderRadius: 999, padding: '8px 16px', fontWeight: 800, background: normalizeHex(draftSecondary, DEFAULT_BRAND_SECONDARY), color: readableText(draftSecondary) }}>Active tab</button>
-          <button type="button" style={{ border: 0, borderRadius: 999, padding: '8px 16px', fontWeight: 800, background: normalizeHex(draftPrimary, DEFAULT_BRAND_PRIMARY), color: readableText(draftPrimary) }}>Primary button</button>
-        </div>
-      </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 16 }}>
-        {BRAND_PRESETS.map(preset => (
-          <button key={preset.name} type="button" className="btn btn--secondary btn--sm" onClick={() => { setDraftPrimary(preset.primary); setDraftSecondary(preset.secondary); }}>
-            <span style={{ display: 'inline-flex', gap: 4, marginRight: 6, verticalAlign: 'middle' }}><i style={{ width: 12, height: 12, borderRadius: '50%', background: preset.primary, display: 'inline-block' }} /><i style={{ width: 12, height: 12, borderRadius: '50%', background: preset.secondary, display: 'inline-block' }} /></span>{preset.name}
-          </button>
-        ))}
-      </div>
-      {!valid && <div style={{ color: '#f87171', fontSize: 12, marginTop: 10 }}>Enter hex colors like #ffd700 and #00f5d4.</div>}
-      <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-        <button type="button" className="btn btn--primary" disabled={!valid || busy} onClick={() => onSave(draftPrimary.toLowerCase(), draftSecondary.toLowerCase())}>{busy ? 'Saving...' : 'Save brand colors'}</button>
-        <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => { setDraftPrimary(DEFAULT_BRAND_PRIMARY); setDraftSecondary(DEFAULT_BRAND_SECONDARY); }}>Reset default</button>
-      </div>
-      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 8 }}>Reset only changes the preview. Press Save brand colors to apply defaults to customers.</div>
-    </div>
-  );
-}
 
 // ─── Setting Row with inline edit ───────────────────────────────
 function SettingRow({ label, description, type, value, displayValue, min, max, step, saving, onSave }: {

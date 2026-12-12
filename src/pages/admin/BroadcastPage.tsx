@@ -336,19 +336,19 @@ export function BroadcastPage() {
                       <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                           <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Button Link:</span>
-                          <span style={{ fontSize: 11, color: '#818cf8', fontFamily: 'monospace', wordBreak: 'break-all' }}>{b.btn_url}</span>
+                          <span style={{ fontSize: 11, color: 'var(--accent-hover)', fontFamily: 'monospace', wordBreak: 'break-all' }}>{b.btn_url}</span>
                         </div>
                         <div style={{
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: 6,
                           alignSelf: 'flex-start',
-                          background: 'rgba(99, 102, 241, 0.15)',
-                          border: '1px solid rgba(99, 102, 241, 0.3)',
+                          background: 'var(--accent-glow)',
+                          border: '1px solid var(--border-active)',
                           padding: '6px 12px',
                           borderRadius: 6,
                           fontSize: 12,
-                          color: '#818cf8',
+                          color: 'var(--accent-hover)',
                           pointerEvents: 'none',
                           marginTop: 4
                         }}>

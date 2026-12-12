@@ -1,16 +1,18 @@
-import { useState, useCallback, createContext, useContext, useRef } from 'react';
+import { useState, useCallback, createContext, useContext, useRef, useEffect } from 'react';
 import { DashboardPage } from './pages/admin/DashboardPage';
 import { UsersPage } from './pages/admin/UsersPage';
 import { OrdersPage } from './pages/admin/OrdersPage';
 import { DepositsPage } from './pages/admin/DepositsPage';
 import { SettingsPage } from './pages/admin/SettingsPage';
+import { CustomizationPage } from './pages/admin/CustomizationPage';
 import { ServicesPage } from './pages/admin/ServicesPage';
 import { WithdrawalsPage } from './pages/admin/WithdrawalsPage';
 import { FinancePage } from './pages/admin/FinancePage';
 import { BroadcastPage } from './pages/admin/BroadcastPage';
 import { HolidaysPage } from './pages/admin/HolidaysPage';
 import { AccountPage } from './pages/admin/AccountPage';
-import { loginAdmin, logoutAdmin, isLoggedIn } from './adminApi';
+import { loginAdmin, logoutAdmin, isLoggedIn, getSettings } from './adminApi';
+import { applyBrandTheme, applyCachedBrandTheme } from './brandTheme';
 
 function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => void }) {
   const [password, setPassword] = useState('');
@@ -39,7 +41,7 @@ function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => void }) {
       alignItems: 'center',
       justifyContent: 'center',
       minHeight: '100vh',
-      background: 'radial-gradient(circle at top right, #1e1b4b, #09090b)',
+      background: 'radial-gradient(circle at top right, var(--accent-glow), #080d19)',
       color: '#fff',
       fontFamily: 'system-ui, sans-serif',
       padding: 20
@@ -52,20 +54,20 @@ function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => void }) {
         padding: '44px 36px',
         width: '100%',
         maxWidth: 380,
-        boxShadow: '0 20px 60px rgba(0,0,0,0.5), 0 0 120px rgba(99,102,241,0.12)',
+        boxShadow: '0 20px 60px rgba(0,0,0,0.5), var(--shadow-glow)',
         textAlign: 'center'
       }}>
         <div style={{
           width: 72,
           height: 72,
-          background: 'linear-gradient(135deg, #6366f1, #a855f7)',
+          background: 'var(--accent-gradient)', color: 'var(--on-brand-primary)',
           borderRadius: 20,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           fontSize: 32,
           margin: '0 auto 28px',
-          boxShadow: '0 0 40px rgba(99,102,241,0.45)'
+          boxShadow: 'var(--shadow-glow)'
         }}>🔑</div>
 
         <h2 style={{ fontSize: 26, fontWeight: 800, marginBottom: 8, letterSpacing: '-0.03em' }}>
@@ -177,7 +179,7 @@ export const AdminContext = createContext<AdminContextType>({
 export const useAdmin = () => useContext(AdminContext);
 
 // ─── Page Type ─────────────────────────────────────────────────
-type Page = 'dashboard' | 'finance' | 'users' | 'orders' | 'deposits' | 'settings' | 'services' | 'withdrawals' | 'broadcast' | 'holidays' | 'account';
+type Page = 'dashboard' | 'finance' | 'users' | 'orders' | 'deposits' | 'settings' | 'customization' | 'services' | 'withdrawals' | 'broadcast' | 'holidays' | 'account';
 
 const NAV_ITEMS: { id: Page; label: string; icon: string }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: '📊' },
@@ -189,6 +191,7 @@ const NAV_ITEMS: { id: Page; label: string; icon: string }[] = [
   { id: 'broadcast', label: 'Broadcasting', icon: '📢' },
   { id: 'holidays', label: 'Holidays', icon: '🎉' },
   { id: 'services', label: 'Services', icon: '⚡' },
+  { id: 'customization', label: 'Customization', icon: '🎨' },
   { id: 'settings', label: 'Settings', icon: '⚙️' },
 ];
 
@@ -202,6 +205,7 @@ const PAGE_TITLES: Record<Page, string> = {
   broadcast: 'Real-time Telegram Broadcasting',
   holidays: 'Holiday Celebrations & Dynamic Discounts',
   services: 'Service Rates',
+  customization: 'Customization',
   settings: 'App Settings',
   account: 'My Account',
 };
@@ -209,6 +213,13 @@ const PAGE_TITLES: Record<Page, string> = {
 // ─── Main Admin App ────────────────────────────────────────────
 export function AdminApp() {
   const [authenticated, setAuthenticated] = useState(isLoggedIn());
+  useEffect(() => { applyCachedBrandTheme(); }, []);
+  useEffect(() => {
+    if (!authenticated) return;
+    getSettings()
+      .then(s => applyBrandTheme(s.brand_primary_color, s.brand_secondary_color))
+      .catch(() => { /* keep cached/default brand colors */ });
+  }, [authenticated]);
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
   const [navState, setNavState] = useState<any>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -243,6 +254,7 @@ export function AdminApp() {
       case 'broadcast': return <BroadcastPage />;
       case 'holidays': return <HolidaysPage />;
       case 'services': return <ServicesPage />;
+      case 'customization': return <CustomizationPage />;
       case 'settings': return <SettingsPage />;
       case 'account': return <AccountPage />;
       default: return <DashboardPage />;

@@ -155,12 +155,12 @@ export function FinancePage() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20, marginBottom: 28 }}>
 
         {/* Reseller Wallet Balance Card */}
-        <div className="stat-card" style={{ background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.12), rgba(168, 85, 247, 0.08))', border: '1px solid rgba(99, 102, 241, 0.3)' }}>
+        <div className="stat-card" style={{ background: 'linear-gradient(135deg, var(--accent-glow), var(--secondary-glow))', border: '1px solid var(--border-active)' }}>
           <div className="stat-card__header">
-            <span className="stat-card__label" style={{ color: '#818cf8', fontWeight: 700 }}>Reseller Balance (with primora444)</span>
+            <span className="stat-card__label" style={{ color: 'var(--accent-hover)', fontWeight: 700 }}>Reseller Balance (with primora444)</span>
             <div className="stat-card__icon stat-card__icon--blue">💳</div>
           </div>
-          <div className="stat-card__value" style={{ fontSize: 28, color: '#a5b4fc', margin: '8px 0' }}>
+          <div className="stat-card__value" style={{ fontSize: 28, color: 'var(--accent-hover)', margin: '8px 0' }}>
             {formatETB(reseller?.reseller_balance ?? 0)}
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 16 }}>
@@ -205,7 +205,7 @@ export function FinancePage() {
         <div className="stat-card">
           <div className="stat-card__header">
             <span className="stat-card__label">Withdrawable Balance</span>
-            <div className="stat-card__icon stat-card__icon--purple">🏦</div>
+            <div className="stat-card__icon stat-card__icon--brand">🏦</div>
           </div>
           <div className="stat-card__value" style={{ fontSize: 24 }}>{formatETB(stats.withdrawableBalance)}</div>
           <div className="stat-card__change">Sum of all users' wallets</div>
