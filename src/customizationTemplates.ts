@@ -10,7 +10,7 @@
 // No pink / violet anywhere in these presets.
 import {
   DEFAULT_CUSTOMIZATION, FUNCTIONAL_BLOCKS, PAGE_IDS, isCustomBlock, makeBlock,
-  type AppCustomization, type LayoutBlock, type PageId, type ShapeCustom, type HistoryTemplate,
+  type AppCustomization, type LayoutBlock, type NewsMode, type PageId, type ShapeCustom, type HistoryTemplate,
 } from './customization';
 import { readableTextOn } from './brandTheme';
 
@@ -38,7 +38,7 @@ export interface CustomizationTemplate {
   socialOrder: string[];
   /** Social ids left visible; omit = all visible. */
   socialVisible?: string[];
-  news: { mode: 'scrolling' | 'static' | 'hidden'; label: string; speed: number };
+  news: { mode: NewsMode; label: string; speed: number };
   profileButton: { visible: boolean; label: string; action: string; icon: string };
   inviteEnabled: boolean;
   features: Record<string, boolean>;
@@ -180,7 +180,7 @@ export const CUSTOMIZATION_TEMPLATES: CustomizationTemplate[] = [
     social: { bg: '#151c24', text: '#f8fafc', icon: '#cbd5e1' },
     socialOrder: ['telegram', 'tiktok', 'youtube', 'instagram', 'facebook', 'twitter', 'top', 'other'],
     socialVisible: ['telegram', 'tiktok', 'youtube', 'instagram'],
-    news: { mode: 'hidden', label: 'NEWS', speed: 18 },
+    news: { mode: 'disabled', label: 'NEWS', speed: 18 },
     profileButton: { visible: false, label: '+ ADD FUNDS', action: 'deposit', icon: 'plus' },
     inviteEnabled: false,
     features: { verifyPhone: false, search: false, notifications: false, categories: true, topServices: false, historyFilters: false, withdraw: false, support: true, holidayPromo: false },
