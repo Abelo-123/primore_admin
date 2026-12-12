@@ -13,6 +13,7 @@ import { HolidaysPage } from './pages/admin/HolidaysPage';
 import { AccountPage } from './pages/admin/AccountPage';
 import { loginAdmin, logoutAdmin, isLoggedIn, getSettings } from './adminApi';
 import { applyBrandTheme, applyCachedBrandTheme } from './brandTheme';
+import { RESELLER_ID, RESELLER_INITIAL, RESELLER_NAME, serverResellerMismatch } from './reseller';
 
 function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => void }) {
   const [password, setPassword] = useState('');
@@ -73,6 +74,9 @@ function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => void }) {
         <h2 style={{ fontSize: 26, fontWeight: 800, marginBottom: 8, letterSpacing: '-0.03em' }}>
           Admin Access
         </h2>
+        <p style={{ color: 'rgba(255,255,255,0.45)', fontSize: 14, marginBottom: 8 }}>
+          {RESELLER_NAME} · reseller {RESELLER_ID}
+        </p>
         <p style={{ color: 'rgba(255,255,255,0.45)', fontSize: 14, marginBottom: 32 }}>
           Enter your password to continue
         </p>
@@ -167,6 +171,11 @@ interface AdminContextType {
   navigate: (page: string, state?: any) => void;
   navState?: any;
   clearNavState: () => void;
+  /** Build-time reseller identity for this admin (display/cache scope). */
+  resellerId: string;
+  resellerName: string;
+  /** Backend-reported reseller id when it differs from the build, else null. */
+  serverResellerMismatch: string | null;
 }
 
 export const AdminContext = createContext<AdminContextType>({
@@ -174,6 +183,9 @@ export const AdminContext = createContext<AdminContextType>({
   navigate: () => {},
   navState: null,
   clearNavState: () => {},
+  resellerId: RESELLER_ID,
+  resellerName: RESELLER_NAME,
+  serverResellerMismatch: null,
 });
 
 export const useAdmin = () => useContext(AdminContext);
@@ -213,11 +225,15 @@ const PAGE_TITLES: Record<Page, string> = {
 // ─── Main Admin App ────────────────────────────────────────────
 export function AdminApp() {
   const [authenticated, setAuthenticated] = useState(isLoggedIn());
+  const [mismatch, setMismatch] = useState<string | null>(null);
   useEffect(() => { applyCachedBrandTheme(); }, []);
   useEffect(() => {
     if (!authenticated) return;
     getSettings()
-      .then(s => applyBrandTheme(s.brand_primary_color, s.brand_secondary_color))
+      .then(s => {
+        applyBrandTheme(s.brand_primary_color, s.brand_secondary_color);
+        setMismatch(serverResellerMismatch(s.reseller_id));
+      })
       .catch(() => { /* keep cached/default brand colors */ });
   }, [authenticated]);
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
@@ -266,15 +282,22 @@ export function AdminApp() {
   }
 
   return (
-    <AdminContext.Provider value={{ showToast, navigate, navState, clearNavState }}>
+    <AdminContext.Provider value={{
+        showToast, navigate, navState, clearNavState,
+        resellerId: RESELLER_ID, resellerName: RESELLER_NAME,
+        serverResellerMismatch: mismatch,
+      }}>
       <div className="admin-layout">
         {/* Sidebar */}
         <aside className={`sidebar ${sidebarOpen ? 'sidebar--open' : ''}`}>
           <div className="sidebar__brand">
-            <div className="sidebar__logo">P</div>
-            <div>
-              <div className="sidebar__title">primora444</div>
-              <div className="sidebar__subtitle">Admin Panel</div>
+            <div className="sidebar__logo">{RESELLER_INITIAL}</div>
+            <div style={{ minWidth: 0 }}>
+              <div className="sidebar__title">{RESELLER_NAME}</div>
+              <div className="sidebar__subtitle">
+                Admin Panel · {RESELLER_ID}
+                {mismatch ? ` · backend: ${mismatch}` : ''}
+              </div>
             </div>
           </div>
 
@@ -342,10 +365,12 @@ export function AdminApp() {
             <div className="header__actions">
               <div className="user-info">
                 <div>
-                  <div className="user-info__name">Admin</div>
-                  <div className="user-info__sub">primora444 Panel</div>
+                  <div className="user-info__name">{RESELLER_NAME} Admin</div>
+                  <div className="user-info__sub">
+                    Reseller {RESELLER_ID}{mismatch ? ` · backend scope ${mismatch}` : ''}
+                  </div>
                 </div>
-                <div className="user-avatar">A</div>
+                <div className="user-avatar">{RESELLER_INITIAL}</div>
               </div>
             </div>
           </header>

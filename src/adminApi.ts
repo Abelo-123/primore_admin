@@ -1,6 +1,16 @@
 // ─── Admin API Client ──────────────────────────────────────────
+import {
+  ADMIN_TOKEN_KEY, RESELLER_ID, scopedLocalGet, scopedLocalRemove, scopedLocalSet,
+} from './reseller';
 
 const API_URL = import.meta.env.VITE_NODE_API_URL || '/api';
+
+export function getAdminToken(): string {
+  return scopedLocalGet(ADMIN_TOKEN_KEY) || '';
+}
+export function setAdminToken(token: string): void {
+  scopedLocalSet(ADMIN_TOKEN_KEY, token);
+}
 
 export async function loginAdmin(password: string): Promise<{ success: boolean; token: string }> {
   const res = await fetch(`${API_URL}/admin/login`, {
@@ -15,20 +25,20 @@ export async function loginAdmin(password: string): Promise<{ success: boolean; 
     throw new Error(msg || `HTTP ${res.status}`);
   }
   const data = await res.json();
-  localStorage.setItem('admin_token', data.token);
+  setAdminToken(data.token);
   return data;
 }
 
 export function logoutAdmin() {
-  localStorage.removeItem('admin_token');
+  scopedLocalRemove(ADMIN_TOKEN_KEY);
 }
 
 export function isLoggedIn(): boolean {
-  return !!localStorage.getItem('admin_token');
+  return !!getAdminToken();
 }
 
 async function adminFetch<T>(endpoint: string, options?: RequestInit): Promise<T> {
-  const token = localStorage.getItem('admin_token') || '';
+  const token = getAdminToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'Authorization': `Bearer ${token}`,
@@ -74,7 +84,7 @@ export async function changeAdminPassword(newPassword: string): Promise<{ succes
     body: JSON.stringify({ newPassword }),
   });
   // Update the stored token to the new password
-  localStorage.setItem('admin_token', newPassword);
+  setAdminToken(newPassword);
   return result;
 }
 
@@ -209,7 +219,7 @@ export async function updateDepositStatus(
 export async function resolveDeposit(
   depositId: number,
   action: 'completed' | 'failed'
-): Promise<{ success: boolean; status?: string; new_balance?: number; message?: string }> {
+): Promise<{ success: boolean; status?: string; new_balance?: number | null; message?: string }> {
   const status = action === 'completed' ? 'completed' : 'failed';
   const updateBalance = action === 'completed';
   return updateDepositStatus(depositId, status, updateBalance);
@@ -233,17 +243,26 @@ export interface AdminSettings {
   brand_primary_color?: string;
   brand_secondary_color?: string;
   customization?: any;
+  /** Backend-reported reseller scope, when the API provides it. */
+  reseller_id?: string;
+  reseller_name?: string;
   sms_ethiopia_api_key?: string;
 }
 
+// Settings are scoped by the BACKEND this build points at: its database and
+// RESELLER_ID env decide which reseller is read/written, and the client
+// cannot switch that scope. We send the build-time reseller_id as an
+// advisory query/body field for backends that check it. No custom
+// X-Reseller-Id header: the backend CORS allowlist does not include it and
+// preflight would fail.
 export async function getSettings(): Promise<AdminSettings> {
-  return adminFetch<AdminSettings>('/admin/settings');
+  return adminFetch<AdminSettings>(`/admin/settings?reseller_id=${encodeURIComponent(RESELLER_ID)}`);
 }
 
 export async function updateSetting(key: string, value: string): Promise<{ success: boolean }> {
-  return adminFetch('/admin/settings', {
+  return adminFetch(`/admin/settings?reseller_id=${encodeURIComponent(RESELLER_ID)}`, {
     method: 'POST',
-    body: JSON.stringify({ key, value }),
+    body: JSON.stringify({ key, value, reseller_id: RESELLER_ID }),
   });
 }
 
@@ -251,6 +270,7 @@ export async function updateSetting(key: string, value: string): Promise<{ succe
 
 export interface ResellerStatus {
   success: boolean;
+  reseller_id?: string;
   reseller_balance: number;
   total_deposit: number;
   profit_percent?: number;

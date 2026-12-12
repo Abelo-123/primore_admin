@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { getSettings, updateSetting, type AdminSettings } from '../../adminApi';
+import { getAdminToken, getSettings, setAdminToken, updateSetting, type AdminSettings } from '../../adminApi';
+import { RESELLER_ID, RESELLER_NAME, serverResellerMismatch } from '../../reseller';
 import { useAdmin } from '../../AdminApp';
 
 function formatPercent(value: string | number | undefined): string {
@@ -27,7 +28,13 @@ export function SettingsPage() {
     }
   }
 
+  const mismatch = serverResellerMismatch(settings?.reseller_id);
+
   async function save(key: string, value: string) {
+    if (mismatch) {
+      showToast('error', `Backend reseller scope is "${mismatch}" but this admin build is "${RESELLER_ID}". Settings saves are blocked until they match.`);
+      return;
+    }
     setSaving(key);
     try {
       await updateSetting(key, value);
@@ -35,10 +42,10 @@ export function SettingsPage() {
       // Update local state
       setSettings(prev => prev ? { ...prev, [key]: value } : prev);
       if (key === 'admin_password') {
-        const oldToken = localStorage.getItem('admin_token') || '';
+        const oldToken = getAdminToken();
         const parts = oldToken.split(':');
         const username = parts[0] || 'admin';
-        localStorage.setItem('admin_token', `${username}:${value}`);
+        setAdminToken(`${username}:${value}`);
       }
     } catch (err: any) {
       showToast('error', err.message);
@@ -52,6 +59,17 @@ export function SettingsPage() {
 
   return (
     <div className="settings-grid">
+      <div className="settings-card">
+        <h3 className="settings-card__title">Reseller scope</h3>
+        <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.55 }}>
+          {RESELLER_NAME} · reseller {RESELLER_ID}. Profit, discount and every setting on
+          this page load from and save to this reseller backend scope only.
+          {mismatch
+            ? ` Backend reports scope "${mismatch}", so saves are blocked until VITE_RESELLER_ID and the backend RESELLER_ID match.`
+            : ''}
+        </p>
+      </div>
+
       {/* Pricing Settings */}
       <div className="settings-card">
         <h3 className="settings-card__title">💱 Pricing Configuration</h3>
@@ -103,7 +121,7 @@ export function SettingsPage() {
           type="text"
           value={settings.holiday_name}
           saving={saving === 'holiday_name'}
-          onSave={(val) => save('holiday_name', val)}
+          onSave={(val) => { save('holiday_name', val); }}
         />
       </div>
 
@@ -145,7 +163,7 @@ export function SettingsPage() {
           type="text"
           value={settings.marquee_text}
           saving={saving === 'marquee_text'}
-          onSave={(val) => save('marquee_text', val)}
+          onSave={(val) => { save('marquee_text', val); }}
         />
 
         <SettingRow
@@ -154,7 +172,7 @@ export function SettingsPage() {
           type="text"
           value={settings.top_services_ids}
           saving={saving === 'top_services_ids'}
-          onSave={(val) => save('top_services_ids', val)}
+          onSave={(val) => { save('top_services_ids', val); }}
         />
       </div>
 

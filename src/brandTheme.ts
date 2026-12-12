@@ -2,6 +2,8 @@
 // applyBrandTheme() writes CSS variables on <html>; index.css and inline
 // styles reference var(--brand-primary) / var(--brand-secondary) /
 // var(--accent*) so the whole admin chrome follows the chosen colors.
+import { BRAND_COLORS_KEY, scopedLocalGet, scopedLocalSet } from './reseller';
+
 export const DEFAULT_BRAND_PRIMARY = '#ffd700';
 export const DEFAULT_BRAND_SECONDARY = '#00f5d4';
 
@@ -41,7 +43,8 @@ export function readableOnDark(hex: string): string {
   return toHex(color);
 }
 
-const STORAGE_KEY = 'primora_brand_colors';
+// Brand cache is scoped per reseller (see reseller.ts); the primore build
+// still migrates/mirrors the legacy unscoped key for rollback safety.
 
 export function applyBrandTheme(primaryRaw?: string | null, secondaryRaw?: string | null, cache = true) {
   const primary = normalizeHex(primaryRaw, DEFAULT_BRAND_PRIMARY);
@@ -61,7 +64,7 @@ export function applyBrandTheme(primaryRaw?: string | null, secondaryRaw?: strin
   root.setProperty('--border-active', hexToRgba(primary, 0.5));
   root.setProperty('--shadow-glow', `0 0 20px ${hexToRgba(primary, 0.22)}`);
   if (cache) {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ primary, secondary })); } catch { /* ignore */ }
+    try { scopedLocalSet(BRAND_COLORS_KEY, JSON.stringify({ primary, secondary })); } catch { /* ignore */ }
   }
   return { primary, secondary };
 }
@@ -69,7 +72,7 @@ export function applyBrandTheme(primaryRaw?: string | null, secondaryRaw?: strin
 /** Apply last saved colors before settings load (login screen included). */
 export function applyCachedBrandTheme() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = scopedLocalGet(BRAND_COLORS_KEY);
     if (raw) {
       const { primary, secondary } = JSON.parse(raw);
       applyBrandTheme(primary, secondary, false);

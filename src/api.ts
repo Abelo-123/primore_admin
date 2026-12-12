@@ -4,6 +4,7 @@ import type {
     DepositResponse, AlertsResponse, StatusSyncResponse,
 } from './types';
 import { getInitDataRaw } from './helpers/telegram';
+import { resellerStorageKey } from './reseller';
 
 const NODE_API_URL = import.meta.env.VITE_NODE_API_URL || '/api';
 
@@ -102,10 +103,11 @@ export async function authenticateTelegram(initData: string): Promise<AuthRespon
     });
 }
 
-const SERVICES_CACHE_KEY = 'paxyo_services_cache';
-const SERVICES_TIMESTAMP_KEY = 'paxyo_services_timestamp';
-const SETTINGS_CACHE_KEY = 'paxyo_settings_cache';
-const SETTINGS_TIMESTAMP_KEY = 'paxyo_settings_timestamp';
+// Cache keys are scoped per reseller so builds never share cached data.
+const SERVICES_CACHE_KEY = resellerStorageKey('services_cache');
+const SERVICES_TIMESTAMP_KEY = resellerStorageKey('services_timestamp');
+export const SETTINGS_CACHE_KEY = resellerStorageKey('settings_cache');
+export const SETTINGS_TIMESTAMP_KEY = resellerStorageKey('settings_timestamp');
 const CACHE_DURATION = 5 * 60 * 1000;
 const SETTINGS_CACHE_DURATION = 15 * 60 * 1000;
 

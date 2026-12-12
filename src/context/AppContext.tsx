@@ -161,8 +161,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // Load settings (independent of services)
             try {
                 // Clear cached settings to ensure fresh data
-                localStorage.removeItem('paxyo_settings_cache');
-                localStorage.removeItem('paxyo_settings_timestamp');
+                localStorage.removeItem(api.SETTINGS_CACHE_KEY);
+                localStorage.removeItem(api.SETTINGS_TIMESTAMP_KEY);
 
                 const settingsData = await api.getSettings(false);
                 console.log('Settings loaded:', settingsData);

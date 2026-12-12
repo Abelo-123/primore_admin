@@ -5,6 +5,8 @@ import {
 } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
 import { ExpandableLink } from './OrdersPage';
+import { applyBrandTheme } from '../../brandTheme';
+import { RESELLER_ID, RESELLER_NAME, serverResellerMismatch } from '../../reseller';
 
 const fmtNum = (v: number | undefined | null) =>
   v === undefined || v === null || !Number.isFinite(Number(v)) ? '—' : Number(v).toLocaleString();
@@ -26,6 +28,7 @@ interface DashData {
   withdrawals: AdminWithdrawal[] | null;
   profitPercent: string | undefined;
   discountPercent: string | undefined;
+  serverResellerId: string | undefined;
 }
 
 export function DashboardPage() {
@@ -46,6 +49,8 @@ export function DashboardPage() {
       return null;
     };
     const s = pick(settings, 'settings');
+    // Dashboard accent/theme follows this reseller's saved brand colors.
+    if (s) applyBrandTheme(s.brand_primary_color, s.brand_secondary_color);
     setData({
       stats: pick(stats, 'dashboard totals'),
       finance: pick(finance, 'finance stats'),
@@ -53,6 +58,7 @@ export function DashboardPage() {
       withdrawals: pick(withdrawals, 'withdrawals')?.withdrawals ?? null,
       profitPercent: s?.profit_percent,
       discountPercent: s?.discount_percent,
+      serverResellerId: s?.reseller_id,
     });
     setErrors(failed);
     setLoading(false);
@@ -105,7 +111,7 @@ export function DashboardPage() {
     { label: 'Total orders', value: fmtNum(stats?.totalOrders), sub: 'All time orders', icon: '📦', page: 'orders' },
     { label: 'Total deposits', value: fmtNum(stats?.totalDeposits), sub: 'Completed deposits', icon: '💰', page: 'deposits' },
     { label: 'Revenue', value: fmtETB(revenue), sub: 'Total deposited amount', icon: '📈', page: 'finance' },
-    { label: 'Reseller balance', value: fmtETB(balance), sub: 'Balance with primora444', icon: '🏦', page: 'finance' },
+    { label: 'Reseller balance', value: fmtETB(balance), sub: `Balance with ${RESELLER_NAME}`, icon: '🏦', page: 'finance' },
     { label: 'Profit %', value: fmtPct(profit), sub: 'Added to your cost', icon: '％', page: 'settings' },
     { label: 'Discount %', value: fmtPct(discount), sub: 'Taken from profit only', icon: '🏷️', page: 'settings' },
     {
@@ -124,8 +130,16 @@ export function DashboardPage() {
   const periodMax = Math.max(1, ...periods.flatMap(p => [Number(p.revenue) || 0, Number(p.withdrawals) || 0]));
   const statusTotal = statusMix.reduce((s, [, n]) => s + n, 0);
 
+  const mismatch = serverResellerMismatch(data.serverResellerId);
   return (
     <div className="db">
+      {mismatch && (
+        <div className="cz-warning">
+          Backend reports reseller scope “{mismatch}” but this admin build is “{RESELLER_ID}”.
+          The backend scope is authoritative for writes; align VITE_RESELLER_ID with the
+          backend RESELLER_ID before publishing customization or changing settings.
+        </div>
+      )}
       {errors.length > 0 && (
         <div className="cz-warning">
           Some data could not load ({errors.join(', ')}). Those cards show — instead of a guessed number.
@@ -136,7 +150,7 @@ export function DashboardPage() {
       {/* Hero */}
       <section className="db-hero">
         <div>
-          <div className="db-hero__eyebrow">primora444 · Admin Dashboard</div>
+          <div className="db-hero__eyebrow">{RESELLER_NAME} · reseller {RESELLER_ID} · Admin Dashboard</div>
           <h2 className="db-hero__title">Revenue {fmtETB(revenue)}</h2>
           <p className="db-hero__sub">
             {fmtNum(stats?.totalUsers)} users · {fmtNum(stats?.totalOrders)} orders ·{' '}

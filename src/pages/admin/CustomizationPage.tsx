@@ -9,6 +9,13 @@ import {
 import {
   DEFAULT_BRAND_PRIMARY, DEFAULT_BRAND_SECONDARY, applyBrandTheme, normalizeHex, readableTextOn,
 } from '../../brandTheme';
+import {
+  CUSTOMIZATION_TEMPLATES, applyCustomizationTemplate, type CustomizationTemplate,
+} from '../../customizationTemplates';
+import {
+  CUSTOMIZATION_DRAFT_KEY, RESELLER_ID, RESELLER_INITIAL, RESELLER_NAME,
+  scopedLocalGet, scopedLocalRemove, scopedLocalSet, serverResellerMismatch,
+} from '../../reseller';
 
 interface Draft { c: AppCustomization; primary: string; secondary: string }
 type Selection =
@@ -104,6 +111,9 @@ export function CustomizationPage() {
   const [showHidden, setShowHidden] = useState(true);
   const [past, setPast] = useState<string[]>([]);
   const [future, setFuture] = useState<string[]>([]);
+  const [mismatch, setMismatch] = useState<string | null>(null);
+  const [restoredDraft, setRestoredDraft] = useState(false);
+  const [appliedTemplate, setAppliedTemplate] = useState('');
   const liveRef = useRef<Draft | null>(null);
   const dragRef = useRef<{ page: PageId; id: string } | null>(null);
   const lastPush = useRef<{ key: string; at: number }>({ key: '', at: 0 });
@@ -117,8 +127,30 @@ export function CustomizationPage() {
         primary: normalizeHex(s.brand_primary_color, DEFAULT_BRAND_PRIMARY),
         secondary: normalizeHex(s.brand_secondary_color, DEFAULT_BRAND_SECONDARY),
       };
+      setMismatch(serverResellerMismatch(s.reseller_id));
       liveRef.current = initial;
-      setLive(initial); setDraft(structuredClone(initial));
+      setLive(initial);
+      // Restore this reseller's unsaved local draft, if one was left behind.
+      // The draft key is scoped per reseller, so another reseller's build on
+      // the same origin never sees it. Live settings stay untouched.
+      let restored: Draft | null = null;
+      try {
+        const raw = scopedLocalGet(CUSTOMIZATION_DRAFT_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.resellerId === RESELLER_ID && parsed?.draft?.c) {
+            const candidate: Draft = {
+              c: normalizeCustomization(parsed.draft.c),
+              primary: normalizeHex(parsed.draft.primary, initial.primary),
+              secondary: normalizeHex(parsed.draft.secondary, initial.secondary),
+            };
+            if (JSON.stringify(candidate) !== JSON.stringify(initial)) restored = candidate;
+          }
+        }
+      } catch { scopedLocalRemove(CUSTOMIZATION_DRAFT_KEY); }
+      setDraft(restored ?? structuredClone(initial));
+      setRestoredDraft(!!restored);
+      setAppliedTemplate('');
       setPast([]); setFuture([]); setSelection(null);
       applyBrandTheme(initial.primary, initial.secondary);
     } catch (err: any) {
@@ -135,6 +167,19 @@ export function CustomizationPage() {
     const saved = liveRef.current;
     if (saved) applyBrandTheme(saved.primary, saved.secondary);
   }, []);
+
+  // Autosave the unsaved draft under this reseller's scoped key only.
+  // Publishing or discarding makes draft == live, which clears the key.
+  useEffect(() => {
+    if (!draft || !live) return;
+    if (JSON.stringify(draft) === JSON.stringify(live)) {
+      scopedLocalRemove(CUSTOMIZATION_DRAFT_KEY);
+    } else {
+      scopedLocalSet(CUSTOMIZATION_DRAFT_KEY, JSON.stringify({
+        resellerId: RESELLER_ID, draft, savedAt: new Date().toISOString(),
+      }));
+    }
+  }, [draft, live]);
 
   const unsaved = useMemo(
     () => !!draft && !!live && JSON.stringify(draft) !== JSON.stringify(live),
@@ -211,6 +256,12 @@ export function CustomizationPage() {
   };
 
   const publish = async () => {
+    if (mismatch) {
+      setError(`Backend reseller scope is "${mismatch}" but this admin build is "${RESELLER_ID}". `
+        + 'Publish is blocked until VITE_RESELLER_ID and the backend RESELLER_ID match, '
+        + 'so one reseller cannot publish into another reseller scope.');
+      return;
+    }
     const urls = [
       ...c.socials.map(s => s.target),
       c.profileButton.action === 'url' ? c.profileButton.url : '',
@@ -243,8 +294,10 @@ export function CustomizationPage() {
       setLive(prev => { const n = prev ? { ...prev, primary: snapshot.primary } : prev; liveRef.current = n; return n; });
       await updateSetting('brand_secondary_color', snapshot.secondary.toLowerCase());
       liveRef.current = snapshot; setLive(snapshot);
+      scopedLocalRemove(CUSTOMIZATION_DRAFT_KEY);
+      setRestoredDraft(false);
       applyBrandTheme(snapshot.primary, snapshot.secondary);
-      showToast('success', 'Customization published to customers');
+      showToast('success', `Customization published for ${RESELLER_NAME} (${RESELLER_ID})`);
     } catch (err: any) {
       setError(err?.message || 'Publish failed. Unsaved changes are still in the builder.');
       showToast('error', 'Publish failed');
@@ -253,12 +306,28 @@ export function CustomizationPage() {
 
   const discard = () => {
     setDraft(structuredClone(live)); setPast([]); setFuture([]); setError('');
+    setRestoredDraft(false); setAppliedTemplate('');
+    scopedLocalRemove(CUSTOMIZATION_DRAFT_KEY);
     applyBrandTheme(live.primary, live.secondary, false);
   };
-  const resetDefaults = () => apply(d => {
-    d.c = structuredClone(DEFAULT_CUSTOMIZATION);
-    d.primary = DEFAULT_BRAND_PRIMARY; d.secondary = DEFAULT_BRAND_SECONDARY;
-  });
+  const resetDefaults = () => {
+    setAppliedTemplate('');
+    apply(d => {
+      d.c = structuredClone(DEFAULT_CUSTOMIZATION);
+      d.primary = DEFAULT_BRAND_PRIMARY; d.secondary = DEFAULT_BRAND_SECONDARY;
+    });
+  };
+  // Templates change the draft only (undoable, autosaved locally per
+  // reseller). They carry no profit/discount/balance fields at all.
+  const applyTemplate = (template: CustomizationTemplate) => {
+    apply(d => {
+      const result = applyCustomizationTemplate(d.c, template);
+      d.c = result.c; d.primary = result.primary; d.secondary = result.secondary;
+    });
+    setAppliedTemplate(template.name);
+    setSelection(null);
+    showToast('info', `${template.name} applied to the ${RESELLER_NAME} draft. Publish to save it.`);
+  };
 
   return (
     <div className="cz">
@@ -267,7 +336,9 @@ export function CustomizationPage() {
         <div>
           <h2 className="cz-title">Customization Builder</h2>
           <div className="cz-subtitle">
-            Design the customer Mini App. Nothing changes for customers until you Publish.
+            {RESELLER_NAME} · reseller {RESELLER_ID}. Design the customer Mini App for this
+            reseller only. Nothing changes for customers until you Publish, and Publish saves
+            to this reseller backend scope.
           </div>
         </div>
         <div className="cz-toolbar__actions">
@@ -276,10 +347,10 @@ export function CustomizationPage() {
           </span>
           <button type="button" className="btn btn--secondary btn--sm" disabled={!past.length} onClick={undo} title="Undo">↩ Undo</button>
           <button type="button" className="btn btn--secondary btn--sm" disabled={!future.length} onClick={redo} title="Redo">↪ Redo</button>
-          <button type="button" className="btn btn--secondary btn--sm" onClick={resetDefaults}>Reset default preview</button>
-          <button type="button" className="btn btn--secondary btn--sm" disabled={!unsaved || publishing} onClick={discard}>Discard</button>
+          <button type="button" className="btn btn--secondary btn--sm" onClick={resetDefaults}>Reset to default</button>
+          <button type="button" className="btn btn--secondary btn--sm" disabled={!unsaved || publishing} onClick={discard}>Reset to live</button>
           <button type="button" className="btn btn--primary" disabled={!unsaved || publishing} onClick={publish}>
-            {publishing ? 'Publishing…' : 'Publish / Save'}
+            {publishing ? 'Publishing…' : `Publish for ${RESELLER_NAME}`}
           </button>
         </div>
       </div>
@@ -289,6 +360,55 @@ export function CustomizationPage() {
           Warning: Deposit is hidden and the profile button does not open Deposit, so customers may have no way to add funds.
         </div>
       )}
+      {mismatch && (
+        <div className="cz-warning">
+          Backend reports reseller scope “{mismatch}” but this admin build is “{RESELLER_ID}”.
+          The backend scope is authoritative for writes, so Publish is blocked until
+          VITE_RESELLER_ID and the backend RESELLER_ID match.
+        </div>
+      )}
+      {restoredDraft && unsaved && (
+        <div className="cz-warning">
+          Restored an unsaved {RESELLER_NAME} draft saved on this device. It is not live.
+          Publish to save it for reseller {RESELLER_ID}, or Reset to live to throw it away.
+        </div>
+      )}
+
+      {/* Templates */}
+      <section className="cz-templates" aria-label="Customization templates">
+        <div className="cz-templates__head">
+          <h3>Templates for {RESELLER_NAME}</h3>
+          <p>
+            Pick a starting style. Applying a template changes only this unsaved draft
+            (Undo works, links and your text are kept). It never changes profit %,
+            discount % or balance. Publish saves the result for reseller {RESELLER_ID} only.
+            {appliedTemplate ? ` Last applied: ${appliedTemplate}.` : ''}
+          </p>
+        </div>
+        <div className="cz-templates__grid">
+          {CUSTOMIZATION_TEMPLATES.map(template => (
+            <article key={template.id} className="cz-template"
+              style={{ background: template.pageBg, color: template.pageText, borderColor: template.border }}>
+              <div className="cz-template__swatches" aria-hidden="true">
+                <span style={{ background: template.primary }} />
+                <span style={{ background: template.secondary }} />
+                <span style={{ background: template.cardBg, border: `1px solid ${template.border}` }} />
+                <span style={{ background: template.tab.bg, border: `1px solid ${template.border}` }} />
+              </div>
+              <h4>{template.name}</h4>
+              <p>{template.description}</p>
+              <small>
+                NEWS {template.news.mode} · radius {template.radius}px · font {template.font}px
+                {' '}· profile {template.profileButton.visible ? template.profileButton.label : 'hidden'}
+              </small>
+              <button type="button" className="btn btn--primary btn--sm"
+                onClick={() => applyTemplate(template)}>
+                Apply to draft
+              </button>
+            </article>
+          ))}
+        </div>
+      </section>
 
       <div className="cz-grid">
         {/* Left: layers + library */}
@@ -765,7 +885,7 @@ function PhoneSimulation({ draft, page, showHidden, selection, onSelectBlock, on
   return (
     <div className="cz-phone">
       <div className="cz-phone__notch" />
-      <div className="cz-phone__status"><span>9:41</span><span>primora444</span><span>▂▄▆</span></div>
+      <div className="cz-phone__status"><span>9:41</span><span>{RESELLER_NAME}</span><span>▂▄▆</span></div>
       <div className="cz-phone__screen" style={{
         background: style.bg || '#080d19', color: style.text || '#ffffff',
         padding: style.padding, gap: style.gap,
@@ -862,9 +982,9 @@ function BlockMock({ block: b, draft, onSelectSocial }: { block: LayoutBlock; dr
             width: 46, height: 46, borderRadius: '50%', border: `3px solid ${primary}`,
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
             fontWeight: 900, background: 'rgba(255,255,255,.07)', flexShrink: 0,
-          }}>P</span>
+          }}>{RESELLER_INITIAL}</span>
           <span style={{ flex: 1, minWidth: 0 }}>
-            <b style={{ display: 'block', fontSize: '1.08em' }}>Paxyo</b>
+            <b style={{ display: 'block', fontSize: '1.08em' }}>{RESELLER_NAME}</b>
             <small style={{ opacity: .75 }}>973.63 ETB</small>
           </span>
           {c.profileButton.visible && (
@@ -882,7 +1002,7 @@ function BlockMock({ block: b, draft, onSelectSocial }: { block: LayoutBlock; dr
         <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', overflow: 'hidden', whiteSpace: 'nowrap', justifyContent: alignFlex }}>
           <b style={{ color: b.colors.accent || secondary, letterSpacing: '.08em' }}>{c.news.label || b.label}</b>
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {b.text || c.news.text || 'Welcome to primora 444 — fast SMM services in ETB'}
+            {b.text || c.news.text || `Welcome to ${RESELLER_NAME} - fast SMM services in ETB`}
             {c.news.mode === 'static' ? '' : ' ···'}
           </span>
         </div>

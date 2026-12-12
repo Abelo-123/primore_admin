@@ -2,9 +2,14 @@ import { useState, useEffect, useRef } from 'react';
 import {
   changeAdminPassword, getResellerStatus, initResellerDeposit, verifyResellerDeposit,
   getResellerDepositHistory, requestResellerWithdrawal, getResellerWithdrawalHistory,
-  sendResellerWithdrawalSms, sendDirectSmsAlert, testResellerRoute, type ResellerStatus, type ResellerDeposit, type AdminWithdrawalRequest
+  sendResellerWithdrawalSms, sendDirectSmsAlert, testResellerRoute, getAdminToken,
+  type ResellerStatus, type ResellerDeposit, type AdminWithdrawalRequest
 } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
+import {
+  PENDING_DEPOSIT_AMOUNT_KEY, PENDING_DEPOSIT_TX_KEY, RESELLER_ID, RESELLER_NAME,
+  scopedSessionGet, scopedSessionRemove, scopedSessionSet,
+} from '../../reseller';
 
 // ─── Format helpers ────────────────────────────────────────────────
 function fmtETB(n: number) {
@@ -91,11 +96,11 @@ function AddBalanceModal({ open, onClose, onSuccess }: { open: boolean; onClose:
   useEffect(() => {
     if (open) {
       // Check if user returned from Chapa after paying
-      const pendingTxRef = sessionStorage.getItem('pending_deposit_tx_ref');
-      const pendingAmount = sessionStorage.getItem('pending_deposit_amount');
+      const pendingTxRef = scopedSessionGet(PENDING_DEPOSIT_TX_KEY);
+      const pendingAmount = scopedSessionGet(PENDING_DEPOSIT_AMOUNT_KEY);
       if (pendingTxRef) {
-        sessionStorage.removeItem('pending_deposit_tx_ref');
-        sessionStorage.removeItem('pending_deposit_amount');
+        scopedSessionRemove(PENDING_DEPOSIT_TX_KEY);
+        scopedSessionRemove(PENDING_DEPOSIT_AMOUNT_KEY);
         if (pendingAmount) setAmount(pendingAmount);
         setTxRef(pendingTxRef);
         startPollingVerification(pendingTxRef);
@@ -226,8 +231,8 @@ function AddBalanceModal({ open, onClose, onSuccess }: { open: boolean; onClose:
           startPollingVerification(res.tx_ref);
         } else {
           // Standard browser fallback: save state and redirect current tab (never blocked)
-          sessionStorage.setItem('pending_deposit_tx_ref', res.tx_ref);
-          sessionStorage.setItem('pending_deposit_amount', amount);
+          scopedSessionSet(PENDING_DEPOSIT_TX_KEY, res.tx_ref);
+          scopedSessionSet(PENDING_DEPOSIT_AMOUNT_KEY, amount);
           window.location.href = res.checkout_url;
         }
       } else {
@@ -450,7 +455,7 @@ function WithdrawModal({ open, onClose, maxAmount, onSuccess, onImmediateUpdate 
           <input type="text" style={inputStyle} value={accountName} onChange={e => setAccountName(e.target.value)} placeholder="Full name on account" />
         </div>
         <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: 10, padding: '10px 14px', marginBottom: 20, fontSize: 12, color: 'rgba(255,255,255,0.45)' }}>
-          ℹ️ Your request will be sent to primora444. Once they manually transfer the money, you'll see the status update to "Sent".
+          ℹ️ Your request will be sent to the main panel. Once they manually transfer the money, you'll see the status update to "Sent".
         </div>
         <button type="submit" disabled={loading || !amount || !bankName || !accountNumber} className="btn btn--primary btn--full" style={{ padding: '14px', borderRadius: 10, fontSize: 15, fontWeight: 600, width: '100%', opacity: (loading || !amount || !bankName || !accountNumber) ? 0.6 : 1 }}>
           {loading ? '⏳ Submitting...' : '📤 Submit Withdrawal Request'}
@@ -483,7 +488,7 @@ export function AccountPage() {
     loadAll();
 
     // Auto-open modal if user returned from Chapa redirect
-    const pendingTxRef = sessionStorage.getItem('pending_deposit_tx_ref');
+    const pendingTxRef = scopedSessionGet(PENDING_DEPOSIT_TX_KEY);
     const urlParams = new URLSearchParams(window.location.search);
     if (pendingTxRef || urlParams.get('deposit') === 'reseller') {
       setAddBalanceOpen(true);
@@ -518,7 +523,7 @@ export function AccountPage() {
     if (!currentPassword || !newPassword || !confirmPassword) return;
     if (newPassword !== confirmPassword) return showToast('error', 'Passwords do not match');
     if (newPassword.length < 6) return showToast('error', 'Password must be at least 6 characters');
-    const stored = localStorage.getItem('admin_token') || '';
+    const stored = getAdminToken();
     if (currentPassword !== stored) return showToast('error', 'Current password is incorrect');
     setPwLoading(true);
     try {
@@ -541,6 +546,9 @@ export function AccountPage() {
 
   return (
     <div style={{ maxWidth: 680, margin: '0 auto' }}>
+      <p style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.5)', marginBottom: 16 }}>
+        {RESELLER_NAME} · reseller {RESELLER_ID}
+      </p>
 
       {/* ── Balance Cards ── */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 24 }}>
