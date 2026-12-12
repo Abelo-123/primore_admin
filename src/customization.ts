@@ -188,6 +188,17 @@ const clamp = (v: any, min: number, max: number, fallback: number) => {
 const hexOrEmpty = (v: any): string =>
   (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v.trim()) ? v.trim().toLowerCase() : '');
 
+// Stored font is percent (100 = normal 14px). Legacy published configs were
+// clamped to exactly 70 when admin px values hit the backend percent floor;
+// that exact value is the corrupted default, not an intentional 70%.
+export function fontPercentToPx(v: any, basePx = 14): number {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return basePx;
+  if (n === 70) return basePx;
+  if (n > 36) return Math.max(9, Math.min(36, Math.round((n / 100) * basePx)));
+  return Math.max(9, Math.min(36, Math.round(n)));
+}
+
 function normalizeBlock(raw: any, page: PageId): LayoutBlock | null {
   if (!raw || typeof raw !== 'object') return null;
   const type = String(raw.type || '');
@@ -205,7 +216,7 @@ function normalizeBlock(raw: any, page: PageId): LayoutBlock | null {
     visible: raw.visible !== false,
     width: clamp(raw.width, 40, 100, 100),
     height: clamp(raw.height, 0, 400, base.height),
-    font: clamp(raw.font, 9, 36, 14),
+    font: fontPercentToPx(raw.font, 14),
     padding: clamp(raw.padding, 0, 40, base.padding),
     margin: clamp(raw.margin, 0, 40, 0),
     radius: clamp(raw.radius, 0, 40, 14),
@@ -286,7 +297,7 @@ export function normalizeCustomization(input: any): AppCustomization {
       for (const key of ['textColor', 'iconColor', 'bgColor', 'activeColor']) {
         if (key in def) merged[key] = hexOrEmpty(item[key]);
       }
-      if ('font' in def) merged.font = clamp(item.font, 9, 20, def.font);
+      if ('font' in def) merged.font = Math.min(20, fontPercentToPx(item.font, 12));
       if ('height' in def) merged.height = clamp(item.height, 44, 96, def.height);
       out.push(merged);
     }

@@ -477,18 +477,49 @@ export function CustomizationPage() {
           </div>
           <PhoneSimulation
             draft={draft} page={page} showHidden={showHidden} selection={selection}
+            missingFunctional={missingFunctional}
             onSelectBlock={id => setSelection({ kind: 'block', page, id })}
             onSelectTab={id => { setPage(id as PageId); setSelection({ kind: 'tab', id }); }}
             onSelectSocial={id => setSelection({ kind: 'social', id })}
+            onClearSelection={() => setSelection(null)}
             onDragStart={id => {
               dragRef.current = { page, id };
               setPast(p => [...p.slice(-99), JSON.stringify(draft)]); setFuture([]);
             }}
             onDragOver={id => { if (dragRef.current) reorderBlock(dragRef.current.id, id, false); }}
             onDragEnd={() => { dragRef.current = null; }}
+            apply={apply}
+            patchBlock={(id, fn, key) => patchBlock(id, fn, key)}
+            patchTab={(id, fn, key) => apply(d => { const t = d.c.tabs.find(x => x.id === id); if (t) fn(t); }, key)}
+            patchSocial={(id, fn, key) => apply(d => { const x = d.c.socials.find(y => y.id === id); if (x) fn(x); }, key)}
+            onMoveBlock={(id, dir) => apply(d => {
+              const list = d.c.layout.pages[page];
+              d.c.layout.pages[page] = move(list, list.findIndex(b => b.id === id), dir);
+            })}
+            onDuplicateBlock={id => {
+              const src = blocks.find(b => b.id === id); if (!src) return;
+              const copy = structuredClone(src);
+              copy.id = `${src.type}-${Math.random().toString(36).slice(2, 9)}`;
+              copy.label = `${src.label} copy`;
+              apply(d => {
+                const list = d.c.layout.pages[page];
+                list.splice(list.findIndex(b => b.id === id) + 1, 0, copy);
+              });
+              setSelection({ kind: 'block', page, id: copy.id });
+            }}
+            onRemoveBlock={id => {
+              apply(d => { d.c.layout.pages[page] = d.c.layout.pages[page].filter(b => b.id !== id); });
+              setSelection(null);
+            }}
+            onAddBlock={(type, label) => {
+              const b = makeBlock(page, type, label);
+              apply(d => { d.c.layout.pages[page].push(b); });
+              setSelection({ kind: 'block', page, id: b.id });
+            }}
           />
           <p className="cz-hint" style={{ textAlign: 'center' }}>
-            Phone simulation with sample data. Click any block or bottom tab to edit it. Drag blocks to reorder.
+            Edit directly inside the phone: tap any block, tab or social button, type on its
+            text, drag the ⠿ handle to move, drag corner handles to resize. Publish saves for this reseller.
           </p>
         </section>
 
@@ -873,70 +904,432 @@ function LegacyPanels({ draft, apply }: {
   );
 }
 
-// ─── Phone simulation ───────────────────────────────────────────
-function PhoneSimulation({ draft, page, showHidden, selection, onSelectBlock, onSelectTab, onSelectSocial, onDragStart, onDragOver, onDragEnd }: {
-  draft: Draft; page: PageId; showHidden: boolean; selection: Selection;
-  onSelectBlock: (id: string) => void; onSelectTab: (id: string) => void; onSelectSocial: (id: string) => void;
-  onDragStart: (id: string) => void; onDragOver: (id: string) => void; onDragEnd: () => void;
+// ─── Inline WYSIWYG editing inside the phone ────────────────────
+interface InlineActions {
+  apply: (fn: (d: Draft) => void, key?: string) => void;
+  patchBlock: (id: string, fn: (b: LayoutBlock) => void, key?: string) => void;
+  patchTab: (id: string, fn: (t: Draft['c']['tabs'][number]) => void, key?: string) => void;
+  patchSocial: (id: string, fn: (s: Draft['c']['socials'][number]) => void, key?: string) => void;
+  onMoveBlock: (id: string, dir: -1 | 1) => void;
+  onDuplicateBlock: (id: string) => void;
+  onRemoveBlock: (id: string) => void;
+  onAddBlock: (type: string, label?: string) => void;
+}
+
+function EditableText({ value, onCommit, className, style, multiline }: {
+  value: string; onCommit: (v: string) => void; className?: string;
+  style?: React.CSSProperties; multiline?: boolean;
 }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (ref.current && document.activeElement !== ref.current && ref.current.innerText !== value) {
+      ref.current.innerText = value;
+    }
+  }, [value]);
+  return (
+    <span
+      ref={ref}
+      className={`cz-editable ${className || ''}`}
+      style={style}
+      contentEditable
+      suppressContentEditableWarning
+      role="textbox"
+      aria-label="Edit text in place"
+      title="Tap to type here"
+      draggable={false}
+      onClick={e => e.stopPropagation()}
+      onPointerDown={e => e.stopPropagation()}
+      onDragStart={e => e.preventDefault()}
+      onKeyDown={e => {
+        e.stopPropagation();
+        if (e.key === 'Enter' && !multiline) { e.preventDefault(); (e.target as HTMLElement).blur(); }
+      }}
+      onBlur={e => {
+        const v = e.currentTarget.innerText.replace(/\u00a0/g, ' ').trim();
+        if (v !== value) onCommit(v);
+        else e.currentTarget.innerText = value;
+      }}
+    >{value}</span>
+  );
+}
+
+function MiniColor({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <label className="cz-mini-color" title={label}>
+      <input type="color" aria-label={label} value={normalizeHex(value, '#ffd700')}
+        onChange={e => onChange(e.target.value)} />
+      <span>{label}</span>
+      {value && <button type="button" title={`Clear ${label}`} onClick={() => onChange('')}>×</button>}
+    </label>
+  );
+}
+
+function InlineToolbar({ draft, page, selection, actions, onClose }: {
+  draft: Draft; page: PageId; selection: Selection; actions: InlineActions; onClose: () => void;
+}) {
+  const c = draft.c;
+  if (!selection) return null;
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+
+  if (selection.kind === 'tab') {
+    const tab = c.tabs.find(t => t.id === selection.id);
+    if (!tab) return null;
+    const i = c.tabs.findIndex(t => t.id === tab.id);
+    const patch = (fn: (t: typeof tab) => void, key?: string) => actions.patchTab(tab.id, fn, key);
+    return (
+      <div className="cz-inline" onClick={stop} onPointerDown={stop}>
+        <div className="cz-inline__head"><b>Tab: {tab.label}</b>
+          <span>
+            <button type="button" title="Move tab left" onClick={() => actions.apply(d => { d.c.tabs = move(d.c.tabs, i, -1); })}>←</button>
+            <button type="button" title="Move tab right" onClick={() => actions.apply(d => { d.c.tabs = move(d.c.tabs, i, 1); })}>→</button>
+            <button type="button" title={tab.visible ? 'Hide tab' : 'Show tab'}
+              onClick={() => patch(t => { t.visible = t.id === 'order' ? true : !t.visible; })}>{tab.visible ? '🙈' : '👁'}</button>
+            <button type="button" title="Close editor" onClick={onClose}>✕</button>
+          </span>
+        </div>
+        <div className="cz-inline__row">
+          <input className="form-input" aria-label="Tab label" value={tab.label} maxLength={20}
+            onChange={e => patch(t => { t.label = e.target.value; }, `tab-label-${tab.id}`)} />
+          <select className="form-input" aria-label="Tab icon" value={tab.icon}
+            onChange={e => patch(t => { t.icon = e.target.value; })}>
+            {TAB_ICONS.map(x => <option key={x} value={x}>{GLYPHS[x]} {x}</option>)}
+          </select>
+        </div>
+        <SliderField label="Font" value={tab.font} min={9} max={20} unit="px"
+          onChange={v => patch(t => { t.font = v; }, `tab-font-${tab.id}`)} />
+        <SliderField label="Height" value={tab.height} min={44} max={96} unit="px"
+          onChange={v => patch(t => { t.height = v; }, `tab-height-${tab.id}`)} />
+        <div className="cz-inline__colors">
+          <MiniColor label="Text" value={tab.textColor} onChange={v => patch(t => { t.textColor = v; }, `tab-ct-${tab.id}`)} />
+          <MiniColor label="Background" value={tab.bgColor} onChange={v => patch(t => { t.bgColor = v; }, `tab-cb-${tab.id}`)} />
+          <MiniColor label="Active" value={tab.activeColor} onChange={v => patch(t => { t.activeColor = v; }, `tab-ca-${tab.id}`)} />
+          <MiniColor label="Icon" value={tab.iconColor} onChange={v => patch(t => { t.iconColor = v; }, `tab-ci-${tab.id}`)} />
+        </div>
+      </div>
+    );
+  }
+
+  if (selection.kind === 'social') {
+    const social = c.socials.find(s => s.id === selection.id);
+    if (!social) return null;
+    const i = c.socials.findIndex(s => s.id === social.id);
+    const patch = (fn: (s: typeof social) => void, key?: string) => actions.patchSocial(social.id, fn, key);
+    return (
+      <div className="cz-inline" onClick={stop} onPointerDown={stop}>
+        <div className="cz-inline__head"><b>Social: {social.label}</b>
+          <span>
+            <button type="button" title="Move left" onClick={() => actions.apply(d => { d.c.socials = move(d.c.socials, i, -1); })}>←</button>
+            <button type="button" title="Move right" onClick={() => actions.apply(d => { d.c.socials = move(d.c.socials, i, 1); })}>→</button>
+            <button type="button" title={social.visible ? 'Hide' : 'Show'}
+              onClick={() => patch(s => { s.visible = !s.visible; })}>{social.visible ? '🙈' : '👁'}</button>
+            <button type="button" title="Close editor" onClick={onClose}>✕</button>
+          </span>
+        </div>
+        <div className="cz-inline__row">
+          <input className="form-input" aria-label="Social label" value={social.label} maxLength={24}
+            onChange={e => patch(s => { s.label = e.target.value; }, `soc-label-${social.id}`)} />
+          <select className="form-input" aria-label="Social icon" value={social.icon}
+            onChange={e => patch(s => { s.icon = e.target.value; })}>
+            {SOCIAL_ICONS.map(x => <option key={x} value={x}>{GLYPHS[x]} {x}</option>)}
+          </select>
+        </div>
+        <input className="form-input" aria-label="Social link" value={social.target}
+          placeholder="https link instead of category (optional)"
+          onChange={e => patch(s => { s.target = e.target.value; }, `soc-link-${social.id}`)} />
+        <div className="cz-inline__colors">
+          <MiniColor label="Text" value={social.textColor} onChange={v => patch(s => { s.textColor = v; }, `soc-ct-${social.id}`)} />
+          <MiniColor label="Icon" value={social.iconColor} onChange={v => patch(s => { s.iconColor = v; }, `soc-ci-${social.id}`)} />
+          <MiniColor label="Background" value={social.bgColor} onChange={v => patch(s => { s.bgColor = v; }, `soc-cb-${social.id}`)} />
+        </div>
+      </div>
+    );
+  }
+
+  const block = c.layout.pages[page].find(b => b.id === selection.id);
+  if (!block) return null;
+  const patch = (fn: (b: LayoutBlock) => void, key?: string) => actions.patchBlock(block.id, fn, key);
+  const custom = isCustomBlock(block.type);
+  const hasText = custom || ['news', 'invite', 'verify', 'promote', 'contact', 'terms'].includes(block.type);
+  return (
+    <div className="cz-inline" onClick={stop} onPointerDown={stop}>
+      <div className="cz-inline__head"><b>{block.label}</b>
+        <span>
+          <button type="button" title="Move up" onClick={() => actions.onMoveBlock(block.id, -1)}>↑</button>
+          <button type="button" title="Move down" onClick={() => actions.onMoveBlock(block.id, 1)}>↓</button>
+          <button type="button" title={block.visible ? 'Hide block' : 'Show block'}
+            onClick={() => patch(b => { b.visible = !b.visible; })}>{block.visible ? '🙈' : '👁'}</button>
+          {custom && <button type="button" title="Duplicate block" onClick={() => actions.onDuplicateBlock(block.id)}>⧉</button>}
+          <button type="button" title="Remove block" onClick={() => actions.onRemoveBlock(block.id)}>🗑</button>
+          <button type="button" title="Close editor" onClick={onClose}>✕</button>
+        </span>
+      </div>
+      <input className="form-input" aria-label="Block label" value={block.label} maxLength={60}
+        onChange={e => patch(b => { b.label = e.target.value; }, `label-${block.id}`)} />
+      {hasText && (
+        <textarea className="form-input" aria-label="Block text" rows={2} value={block.text} maxLength={500}
+          placeholder={block.type === 'news' ? 'NEWS text (empty uses ticker text)' : 'Text shown to customers'}
+          onChange={e => patch(b => { b.text = e.target.value; }, `text-${block.id}`)} />
+      )}
+      {(custom || block.type === 'promote' || block.type === 'contact') && (
+        <input className="form-input" aria-label="Block link" value={block.url} placeholder="https link (optional)"
+          onChange={e => patch(b => { b.url = e.target.value; }, `url-${block.id}`)} />
+      )}
+      {block.type === 'header' && (
+        <div className="cz-inline__special">
+          <b>Profile button</b>
+          <div className="cz-inline__row">
+            <input className="form-input" aria-label="Profile button label" value={c.profileButton.label} maxLength={24}
+              onChange={e => actions.apply(d => { d.c.profileButton.label = e.target.value; }, 'pb-label')} />
+            <select className="form-input" aria-label="Profile button action" value={c.profileButton.action}
+              onChange={e => actions.apply(d => { d.c.profileButton.action = e.target.value; })}>
+              <option value="deposit">Add funds</option><option value="invite">Invite friend</option>
+              <option value="url">Custom link</option><option value="order">Order</option>
+              <option value="history">History</option><option value="more">More</option>
+            </select>
+            <select className="form-input" aria-label="Profile button icon" value={c.profileButton.icon}
+              onChange={e => actions.apply(d => { d.c.profileButton.icon = e.target.value; })}>
+              {['plus', 'wallet', 'gift', 'star', 'none'].map(x => <option key={x} value={x}>{x}</option>)}
+            </select>
+            <button type="button" className="btn btn--secondary btn--sm"
+              onClick={() => actions.apply(d => { d.c.profileButton.visible = !d.c.profileButton.visible; })}>
+              {c.profileButton.visible ? 'Hide button' : 'Show button'}
+            </button>
+          </div>
+          {c.profileButton.action === 'url' && (
+            <input className="form-input" aria-label="Profile button link" value={c.profileButton.url} placeholder="https://…"
+              onChange={e => actions.apply(d => { d.c.profileButton.url = e.target.value; }, 'pb-url')} />
+          )}
+          <div className="cz-inline__row">
+            <button type="button" className="btn btn--secondary btn--sm"
+              onClick={() => actions.apply(d => { d.c.features.notifications = !d.c.features.notifications; })}>
+              Bell {c.features.notifications ? 'on' : 'off'}
+            </button>
+            <button type="button" className="btn btn--secondary btn--sm"
+              onClick={() => actions.apply(d => { d.c.features.search = !d.c.features.search; })}>
+              Search {c.features.search ? 'on' : 'off'}
+            </button>
+          </div>
+        </div>
+      )}
+      {block.type === 'news' && (
+        <div className="cz-inline__special">
+          <b>NEWS ticker</b>
+          <div className="cz-inline__row">
+            <select className="form-input" aria-label="NEWS mode" value={c.news.mode}
+              onChange={e => actions.apply(d => { d.c.news.mode = e.target.value as Draft['c']['news']['mode']; })}>
+              <option value="scrolling">Scrolling</option><option value="static">Static</option>
+              <option value="hidden">Hidden</option>
+            </select>
+            <input className="form-input" aria-label="NEWS label" value={c.news.label} maxLength={16}
+              onChange={e => actions.apply(d => { d.c.news.label = e.target.value; }, 'news-label')} />
+          </div>
+          <SliderField label="Scroll seconds" value={c.news.speed} min={5} max={60} unit="s"
+            onChange={v => actions.apply(d => { d.c.news.speed = v; }, 'news-speed')} />
+        </div>
+      )}
+      {block.type === 'invite' && (
+        <div className="cz-inline__special">
+          <b>Invite friend</b>
+          <div className="cz-inline__row">
+            <button type="button" className="btn btn--secondary btn--sm"
+              onClick={() => actions.apply(d => { d.c.invite.enabled = !d.c.invite.enabled; })}>
+              Invite {c.invite.enabled ? 'on' : 'off'}
+            </button>
+            <input className="form-input" aria-label="Invite reward text" value={c.invite.rewardText} maxLength={200}
+              placeholder="Reward text"
+              onChange={e => actions.apply(d => { d.c.invite.rewardText = e.target.value; }, 'invite-reward')} />
+          </div>
+        </div>
+      )}
+      <div className="cz-inline__align" role="group" aria-label="Align block">
+        {(['left', 'center', 'right'] as const).map(a => (
+          <button key={a} type="button" className={block.align === a ? 'cz-inline__align--active' : ''}
+            onClick={() => patch(b => { b.align = a; })}>{a}</button>
+        ))}
+      </div>
+      <SliderField label="Font" value={block.font} min={9} max={36} unit="px"
+        onChange={v => patch(b => { b.font = v; }, `f-${block.id}`)} />
+      <SliderField label="Width" value={block.width} min={40} max={100} unit="%"
+        onChange={v => patch(b => { b.width = v; }, `w-${block.id}`)} />
+      <SliderField label="Height (0 auto)" value={block.height} min={0} max={400} unit="px"
+        onChange={v => patch(b => { b.height = v; }, `h-${block.id}`)} />
+      <SliderField label="Padding" value={block.padding} min={0} max={40} unit="px"
+        onChange={v => patch(b => { b.padding = v; }, `p-${block.id}`)} />
+      <SliderField label="Radius" value={block.radius} min={0} max={40} unit="px"
+        onChange={v => patch(b => { b.radius = v; }, `r-${block.id}`)} />
+      <div className="cz-inline__colors">
+        <MiniColor label="Text" value={block.colors.text} onChange={v => patch(b => { b.colors.text = v; }, `ct-${block.id}`)} />
+        <MiniColor label="Background" value={block.colors.bg} onChange={v => patch(b => { b.colors.bg = v; }, `cb-${block.id}`)} />
+        <MiniColor label="Border" value={block.colors.border} onChange={v => patch(b => { b.colors.border = v; }, `cbo-${block.id}`)} />
+        <MiniColor label="Accent" value={block.colors.accent} onChange={v => patch(b => { b.colors.accent = v; }, `ca-${block.id}`)} />
+        <MiniColor label="Icon" value={block.colors.icon} onChange={v => patch(b => { b.colors.icon = v; }, `ci-${block.id}`)} />
+      </div>
+    </div>
+  );
+}
+
+// ─── Phone simulation ───────────────────────────────────────────
+function PhoneSimulation({ draft, page, showHidden, selection, missingFunctional,
+  onSelectBlock, onSelectTab, onSelectSocial, onClearSelection, onDragStart, onDragOver, onDragEnd, ...actions }: {
+  draft: Draft; page: PageId; showHidden: boolean; selection: Selection;
+  missingFunctional: { type: string; label: string }[];
+  onSelectBlock: (id: string) => void; onSelectTab: (id: string) => void; onSelectSocial: (id: string) => void; onClearSelection: () => void;
+  onDragStart: (id: string) => void; onDragOver: (id: string) => void; onDragEnd: () => void;
+} & InlineActions) {
   const c = draft.c;
   const style = c.layout.pageStyles[page];
   const visibleTabs = c.tabs.filter(t => t.visible && (t.id !== 'deposit' || c.features.deposit));
+  const [addOpen, setAddOpen] = useState(false);
+  const screenRef = useRef<HTMLDivElement>(null);
+
+  const startResize = (e: React.PointerEvent, block: LayoutBlock, mode: 'width' | 'height' | 'both') => {
+    e.preventDefault(); e.stopPropagation();
+    onSelectBlock(block.id);
+    const startX = e.clientX; const startY = e.clientY;
+    const startW = block.width; const startH = block.height;
+    const startFont = block.font;
+    const screenW = screenRef.current?.clientWidth || 340;
+    const moveFn = (ev: PointerEvent) => {
+      actions.patchBlock(block.id, b => {
+        if (mode !== 'height') {
+          b.width = Math.max(40, Math.min(100, Math.round(startW + ((ev.clientX - startX) / screenW) * 100)));
+        }
+        if (mode !== 'width') {
+          b.height = Math.max(0, Math.min(400, Math.round(startH + (ev.clientY - startY))));
+        }
+        if (mode === 'both' && ev.shiftKey) {
+          b.font = Math.max(9, Math.min(36, Math.round(startFont + (ev.clientY - startY) / 8)));
+        }
+      }, `resize-${block.id}`);
+    };
+    const upFn = () => {
+      window.removeEventListener('pointermove', moveFn);
+      window.removeEventListener('pointerup', upFn);
+    };
+    window.addEventListener('pointermove', moveFn);
+    window.addEventListener('pointerup', upFn);
+  };
+
+  const startTouchDrag = (e: React.PointerEvent, id: string) => {
+    e.preventDefault(); e.stopPropagation();
+    onSelectBlock(id); onDragStart(id);
+    const moveFn = (ev: PointerEvent) => {
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)
+        ?.closest?.('[data-cz-block]') as HTMLElement | null;
+      const overId = el?.dataset.czBlock;
+      if (overId && overId !== id) onDragOver(overId);
+    };
+    const upFn = () => {
+      window.removeEventListener('pointermove', moveFn);
+      window.removeEventListener('pointerup', upFn);
+      onDragEnd();
+    };
+    window.addEventListener('pointermove', moveFn);
+    window.addEventListener('pointerup', upFn);
+  };
+
   return (
     <div className="cz-phone">
       <div className="cz-phone__notch" />
       <div className="cz-phone__status"><span>9:41</span><span>{RESELLER_NAME}</span><span>▂▄▆</span></div>
-      <div className="cz-phone__screen" style={{
+      <div ref={screenRef} className="cz-phone__screen" style={{
         background: style.bg || '#080d19', color: style.text || '#ffffff',
-        padding: style.padding, gap: style.gap,
+        padding: Math.max(10, style.padding), gap: Math.max(8, style.gap),
       }}>
         {c.layout.pages[page]
           .filter(b => b.visible || showHidden)
-          .map(b => (
+          .map(b => {
+            const selected = selection?.kind === 'block' && selection.id === b.id;
+            return (
             <div
               key={b.id}
-              draggable
+              data-cz-block={b.id}
+              draggable={!selected}
               onDragStart={e => { e.stopPropagation(); onDragStart(b.id); }}
               onDragOver={e => { e.preventDefault(); onDragOver(b.id); }}
               onDragEnd={onDragEnd}
               onClick={e => { e.stopPropagation(); onSelectBlock(b.id); }}
-              className={`cz-block ${selection?.kind === 'block' && selection.id === b.id ? 'cz-block--selected' : ''} ${b.visible ? '' : 'cz-block--ghost'}`}
+              className={`cz-block ${selected ? 'cz-block--selected' : ''} ${b.visible ? '' : 'cz-block--ghost'}`}
               style={{
-                width: `${b.width}%`, marginInline: 'auto',
+                width: `${b.width}%`, maxWidth: '100%', boxSizing: 'border-box', marginInline: 'auto',
                 marginTop: b.margin, marginBottom: b.margin,
                 minHeight: b.height || undefined, padding: b.padding,
-                borderRadius: b.radius, fontSize: b.font, textAlign: b.align,
+                borderRadius: b.radius, fontSize: Math.min(b.font, 24), lineHeight: 1.3,
+                textAlign: b.align, overflowWrap: 'anywhere',
                 color: b.colors.text || undefined,
-                background: b.colors.bg || (CARD_TYPES.has(b.type) ? 'rgba(255,255,255,.055)' : 'transparent'),
-                border: `1px solid ${b.colors.border || (CARD_TYPES.has(b.type) ? 'rgba(255,255,255,.09)' : 'transparent')}`,
+                background: b.colors.bg || (CARD_TYPES.has(b.type) ? 'rgba(127,127,127,.10)' : 'transparent'),
+                border: `1px solid ${b.colors.border || (CARD_TYPES.has(b.type) ? 'rgba(127,127,127,.22)' : 'transparent')}`,
                 ['--blk-accent' as any]: b.colors.accent || draft.secondary,
                 ['--blk-icon' as any]: b.colors.icon || b.colors.accent || draft.secondary,
               }}
-              title={`${b.label} — click to edit, drag to reorder`}
+              title={`${b.label} — tap to edit inside the phone`}
             >
+              {selected && (
+                <>
+                  <button type="button" className="cz-handle cz-handle--drag" title="Drag to move block"
+                    aria-label={`Drag ${b.label} to move`}
+                    onPointerDown={e => startTouchDrag(e, b.id)}
+                    onClick={e => e.stopPropagation()}>⠿</button>
+                  <span className="cz-handle cz-handle--right" title="Drag to resize width"
+                    onPointerDown={e => startResize(e, b, 'width')} />
+                  <span className="cz-handle cz-handle--bottom" title="Drag to resize height"
+                    onPointerDown={e => startResize(e, b, 'height')} />
+                  <span className="cz-handle cz-handle--corner" title="Drag to resize width and height (Shift = font)"
+                    onPointerDown={e => startResize(e, b, 'both')} />
+                  <span className="cz-block__tag">{b.label}</span>
+                </>
+              )}
               {!b.visible && <div className="cz-block__ghostlabel">hidden · {b.label}</div>}
-              <BlockMock block={b} draft={draft} onSelectSocial={onSelectSocial} />
+              <BlockMock block={b} draft={draft} selection={selection}
+                onSelectSocial={onSelectSocial} actions={actions} />
             </div>
-          ))}
+            );
+          })}
         {!c.layout.pages[page].some(b => b.visible || showHidden) && (
-          <div className="cz-phone__empty">Empty page — add a block from the library.</div>
+          <div className="cz-phone__empty">Empty page — tap + to add a block.</div>
         )}
       </div>
+
+      <button type="button" className="cz-add-fab" title="Add block inside this page"
+        aria-label="Add block" onClick={() => setAddOpen(v => !v)}>+</button>
+      {addOpen && (
+        <div className="cz-add-menu" onClick={e => e.stopPropagation()}>
+          <b>Add to {PAGE_LABELS[page]}</b>
+          {CUSTOM_BLOCK_TYPES.map(t => (
+            <button key={t.type} type="button"
+              onClick={() => { actions.onAddBlock(t.type); setAddOpen(false); }}>+ {t.label}</button>
+          ))}
+          {missingFunctional.map(f => (
+            <button key={f.type} type="button"
+              onClick={() => { actions.onAddBlock(f.type, f.label); setAddOpen(false); }}>+ {f.label}</button>
+          ))}
+        </div>
+      )}
+
+      <InlineToolbar draft={draft} page={page} selection={selection} actions={actions}
+        onClose={onClearSelection} />
+
       <nav className="cz-tabbar" aria-label="Customer bottom tabs">
         {visibleTabs.map(t => {
           const active = t.id === page;
+          const selected = selection?.kind === 'tab' && selection.id === t.id;
           const color = active ? (t.activeColor || draft.secondary) : (t.textColor || '#94a3b8');
           return (
-            <button key={t.id} type="button" onClick={() => onSelectTab(t.id)}
-              className={`cz-tab ${selection?.kind === 'tab' && selection.id === t.id ? 'cz-tab--selected' : ''}`}
+            <div key={t.id} role="button" tabIndex={0} onClick={() => onSelectTab(t.id)}
+              onKeyDown={e => { if (e.key === 'Enter') onSelectTab(t.id); }}
+              className={`cz-tab ${selected ? 'cz-tab--selected' : ''}`}
               style={{
                 background: t.bgColor || '#0d1526', color,
-                fontSize: t.font, minHeight: t.height, fontWeight: active ? 800 : 500,
+                fontSize: Math.min(t.font, 16), minHeight: Math.min(t.height, 80),
+                fontWeight: active ? 800 : 500,
               }}
-              title={`${t.label} tab — click to open and edit`}>
-              <span style={{ color: t.iconColor || color, fontSize: t.font + 6, lineHeight: 1 }}>{GLYPHS[t.icon] || '•'}</span>
-              <span>{t.label}</span>
-            </button>
+              title={`${t.label} tab — tap to open and edit here`}>
+              <span style={{ color: t.iconColor || color, fontSize: Math.min(t.font + 6, 22), lineHeight: 1 }}>{GLYPHS[t.icon] || '•'}</span>
+              {selected
+                ? <EditableText value={t.label}
+                    onCommit={v => actions.patchTab(t.id, x => { x.label = v.slice(0, 20) || x.label; })} />
+                : <span className="cz-tab__label">{t.label}</span>}
+            </div>
           );
         })}
       </nav>
@@ -944,10 +1337,14 @@ function PhoneSimulation({ draft, page, showHidden, selection, onSelectBlock, on
   );
 }
 
-function Field({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
+function Field({ label, value, accent, onLabel }: {
+  label: string; value: string; accent?: boolean; onLabel?: (v: string) => void;
+}) {
   return (
-    <div style={{ textAlign: 'left' }}>
-      <div style={{ fontSize: '.78em', opacity: .65, marginBottom: 4, fontWeight: 600 }}>{label}</div>
+    <div style={{ textAlign: 'left', minWidth: 0 }}>
+      <div style={{ fontSize: '.82em', opacity: .7, marginBottom: 4, fontWeight: 700 }}>
+        {onLabel ? <EditableText value={label} onCommit={onLabel} /> : label}
+      </div>
       <div style={{
         padding: '10px 12px', borderRadius: 10, background: 'rgba(255,255,255,.06)',
         border: '1px solid rgba(255,255,255,.1)', color: accent ? 'var(--blk-accent)' : undefined,
@@ -955,13 +1352,22 @@ function Field({ label, value, accent }: { label: string; value: string; accent?
     </div>
   );
 }
-function Row({ icon, title, sub, right }: { icon: string; title: string; sub?: string; right?: string }) {
+function Row({ icon, title, sub, right, onTitle, onSub }: {
+  icon: string; title: string; sub?: string; right?: string;
+  onTitle?: (v: string) => void; onSub?: (v: string) => void;
+}) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left' }}>
       <span style={{ color: 'var(--blk-icon)', fontSize: '1.25em', width: 26, textAlign: 'center' }}>{icon}</span>
       <span style={{ flex: 1, minWidth: 0 }}>
-        <b style={{ display: 'block' }}>{title}</b>
-        {sub && <small style={{ opacity: .65 }}>{sub}</small>}
+        <b style={{ display: 'block', overflowWrap: 'anywhere' }}>
+          {onTitle ? <EditableText value={title} onCommit={onTitle} /> : title}
+        </b>
+        {(sub || onSub) && (
+          <small style={{ opacity: .7, display: 'block', overflowWrap: 'anywhere' }}>
+            {onSub ? <EditableText value={sub || ''} onCommit={onSub} /> : sub}
+          </small>
+        )}
       </span>
       {right && <b style={{ color: 'var(--blk-accent)' }}>{right}</b>}
       <span style={{ opacity: .45 }}>›</span>
@@ -969,7 +1375,13 @@ function Row({ icon, title, sub, right }: { icon: string; title: string; sub?: s
   );
 }
 
-function BlockMock({ block: b, draft, onSelectSocial }: { block: LayoutBlock; draft: Draft; onSelectSocial: (id: string) => void }) {
+function BlockMock({ block: b, draft, selection, onSelectSocial, actions }: {
+  block: LayoutBlock; draft: Draft; selection: Selection;
+  onSelectSocial: (id: string) => void; actions: InlineActions;
+}) {
+  const patch = (fn: (x: LayoutBlock) => void, key?: string) => actions.patchBlock(b.id, fn, key);
+  const editLabel = (v: string) => patch(x => { x.label = v.slice(0, 60) || x.label; });
+  const editText = (v: string) => patch(x => { x.text = v.slice(0, 500); });
   const c = draft.c;
   const primary = draft.primary;
   const secondary = draft.secondary;
@@ -977,32 +1389,34 @@ function BlockMock({ block: b, draft, onSelectSocial }: { block: LayoutBlock; dr
   switch (b.type) {
     case 'header':
       return (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left' }}>
-          <span style={{
-            width: 46, height: 46, borderRadius: '50%', border: `3px solid ${primary}`,
-            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-            fontWeight: 900, background: 'rgba(255,255,255,.07)', flexShrink: 0,
-          }}>{RESELLER_INITIAL}</span>
-          <span style={{ flex: 1, minWidth: 0 }}>
-            <b style={{ display: 'block', fontSize: '1.08em' }}>{RESELLER_NAME}</b>
-            <small style={{ opacity: .75 }}>973.63 ETB</small>
+        <div className="cz-mock-header">
+          <span className="cz-mock-avatar" style={{ borderColor: primary }}>{RESELLER_INITIAL}</span>
+          <span className="cz-mock-header__info">
+            <b>{RESELLER_NAME}</b>
+            <small>973.63 ETB</small>
           </span>
           {c.profileButton.visible && (
-            <span style={{
-              border: `1.5px solid ${primary}`, color: primary, borderRadius: 999,
-              padding: '6px 11px', fontWeight: 900, fontSize: '.78em', whiteSpace: 'nowrap',
-            }}>{GLYPHS[c.profileButton.icon] ? `${GLYPHS[c.profileButton.icon]} ` : ''}{c.profileButton.label}</span>
+            <span className="cz-mock-profile-btn" style={{ borderColor: primary, color: primary }}
+              title="Tap text to rename profile button">
+              {GLYPHS[c.profileButton.icon] ? `${GLYPHS[c.profileButton.icon]} ` : ''}
+              <EditableText value={c.profileButton.label}
+                onCommit={v => actions.apply(d => { d.c.profileButton.label = v.slice(0, 24) || d.c.profileButton.label; })} />
+            </span>
           )}
-          {c.features.notifications && <span style={{ color: 'var(--blk-icon)' }}>🔔</span>}
-          {c.features.search && <span style={{ color: secondary }}>🔍</span>}
+          {c.features.notifications && <span className="cz-mock-icon" style={{ color: 'var(--blk-icon)' }}>🔔</span>}
+          {c.features.search && <span className="cz-mock-icon" style={{ color: secondary }}>🔍</span>}
         </div>
       );
     case 'news':
       return (
-        <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', overflow: 'hidden', whiteSpace: 'nowrap', justifyContent: alignFlex }}>
-          <b style={{ color: b.colors.accent || secondary, letterSpacing: '.08em' }}>{c.news.label || b.label}</b>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {b.text || c.news.text || `Welcome to ${RESELLER_NAME} - fast SMM services in ETB`}
+        <div className="cz-mock-news" style={{ justifyContent: alignFlex }}>
+          <b style={{ color: b.colors.accent || secondary }}>
+            <EditableText value={c.news.label || b.label}
+              onCommit={v => actions.apply(d => { d.c.news.label = v.slice(0, 16) || 'NEWS'; })} />
+          </b>
+          <span className="cz-mock-news__text">
+            <EditableText value={b.text || c.news.text || `Welcome to ${RESELLER_NAME}`}
+              onCommit={v => actions.apply(d => { d.c.news.text = v.slice(0, 300); })} />
             {c.news.mode === 'static' ? '' : ' ···'}
           </span>
         </div>
@@ -1010,34 +1424,39 @@ function BlockMock({ block: b, draft, onSelectSocial }: { block: LayoutBlock; dr
     case 'verify':
       return (
         <div>
-          <div>{b.text || 'Verify your phone number to secure your account'}</div>
+          <div><EditableText multiline value={b.text || 'Verify your phone number to secure your account'} onCommit={editText} /></div>
           <b style={{ color: 'var(--blk-accent)', display: 'inline-block', marginTop: 6 }}>Verify Now ›</b>
         </div>
       );
     case 'socials':
       return (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 10 }}>
-          {c.socials.filter(s => s.visible).map(s => (
-            <span key={s.id} title={`${s.label} — click to edit`}
-              onClick={e => { e.stopPropagation(); onSelectSocial(s.id); }}
-              style={{
-              textAlign: 'center', fontSize: '.8em', color: s.textColor || undefined,
-              background: s.bgColor || 'transparent', borderRadius: 12, padding: '6px 2px',
-            }}>
-              <span style={{ display: 'block', fontSize: '1.7em', color: s.iconColor || 'var(--blk-icon)', lineHeight: 1.2 }}>
-                {GLYPHS[s.icon] || '•'}
-              </span>{s.label}
+        <div className="cz-mock-socials">
+          {c.socials.filter(x => x.visible).map(x => {
+            const selected = selection?.kind === 'social' && selection.id === x.id;
+            return (
+            <span key={x.id} title={`${x.label} — tap to edit here`}
+              onClick={e => { e.stopPropagation(); onSelectSocial(x.id); }}
+              className={selected ? 'cz-mock-social cz-mock-social--selected' : 'cz-mock-social'}
+              style={{ color: x.textColor || undefined, background: x.bgColor || 'transparent' }}>
+              <span className="cz-mock-social__icon" style={{ color: x.iconColor || 'var(--blk-icon)' }}>
+                {GLYPHS[x.icon] || '•'}
+              </span>
+              {selected
+                ? <EditableText value={x.label}
+                    onCommit={v => actions.patchSocial(x.id, y => { y.label = v.slice(0, 24) || y.label; })} />
+                : <span className="cz-mock-social__label">{x.label}</span>}
             </span>
-          ))}
-          {!c.socials.some(s => s.visible) && <span style={{ opacity: .6 }}>No social buttons visible</span>}
+            );
+          })}
+          {!c.socials.some(x => x.visible) && <span style={{ opacity: .6 }}>No social buttons visible</span>}
         </div>
       );
     case 'category':
-      return <Field label={b.label} value="Instagram — Followers  ▾" />;
+      return <Field label={b.label} value="Select a category  ▾" onLabel={editLabel} />;
     case 'service':
       return (
         <div style={{ display: 'grid', gap: 8 }}>
-          <Field label={b.label} value="Followers [Real] — 440.00 ETB / 1000  ▾" />
+          <Field label={b.label} value="Select a service  ▾" onLabel={editLabel} />
           <small style={{ opacity: .65, textAlign: 'left' }}>Min 100 · Max 100,000 · Start: 0-1 hour</small>
         </div>
       );
@@ -1053,13 +1472,13 @@ function BlockMock({ block: b, draft, onSelectSocial }: { block: LayoutBlock; dr
           <span style={{
             display: 'block', textAlign: 'center', padding: '12px', borderRadius: 12,
             background: primary, color: readableTextOn(primary), fontWeight: 900,
-          }}>{b.label === 'Order form' ? 'Place Order' : b.label}</span>
+          }}><EditableText value={b.label === 'Order form' ? 'Place Order' : b.label} onCommit={editLabel} /></span>
         </div>
       );
     case 'topServices':
       return (
         <div style={{ display: 'grid', gap: 8, textAlign: 'left' }}>
-          <b>{b.label}</b>
+          <b><EditableText value={b.label} onCommit={editLabel} /></b>
           <Row icon="◎" title="Instagram Followers" sub="Real accounts" right="440 ETB" />
           <Row icon="♪" title="TikTok Views" sub="Fast start" right="120 ETB" />
         </div>
@@ -1077,7 +1496,7 @@ function BlockMock({ block: b, draft, onSelectSocial }: { block: LayoutBlock; dr
         </div>
       );
     case 'search':
-      return <Field label={b.label} value="🔍 Search by order ID or link…" />;
+      return <Field label={b.label} value="🔍 Search by order ID or link…" onLabel={editLabel} />;
     case 'orders':
       return (
         <div style={{ display: 'grid', gap: 10, textAlign: 'left' }}>
@@ -1098,15 +1517,15 @@ function BlockMock({ block: b, draft, onSelectSocial }: { block: LayoutBlock; dr
     case 'balance':
       return (
         <div style={{ textAlign: b.align }}>
-          <small style={{ opacity: .65, letterSpacing: '.06em' }}>{b.label.toUpperCase()}</small>
-          <div style={{ fontSize: '1.9em', fontWeight: 900, color: b.colors.accent || primary }}>973.63 ETB</div>
+          <small style={{ opacity: .7, letterSpacing: '.06em' }}><EditableText value={b.label} onCommit={editLabel} /></small>
+          <div style={{ fontSize: '1.55em', fontWeight: 900, color: b.colors.accent || primary }}>973.63 ETB</div>
           <small style={{ opacity: .65 }}>Available for orders</small>
         </div>
       );
     case 'amount':
       return (
         <div style={{ display: 'grid', gap: 10 }}>
-          <Field label={b.label} value="500 ETB" accent />
+          <Field label={b.label} value="500 ETB" accent onLabel={editLabel} />
           <div style={{ display: 'flex', gap: 6, justifyContent: alignFlex }}>
             {['100', '250', '500', '1000'].map((a, i) => (
               <span key={a} style={{
@@ -1121,7 +1540,7 @@ function BlockMock({ block: b, draft, onSelectSocial }: { block: LayoutBlock; dr
     case 'methods':
       return (
         <div style={{ display: 'grid', gap: 8, textAlign: 'left' }}>
-          <b>{b.label}</b>
+          <b><EditableText value={b.label} onCommit={editLabel} /></b>
           {['Chapa', 'Telebirr', 'CBE Birr'].map((m, i) => (
             <div key={m} style={{
               display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 10,
@@ -1139,51 +1558,53 @@ function BlockMock({ block: b, draft, onSelectSocial }: { block: LayoutBlock; dr
           display: 'block', textAlign: 'center', padding: '13px', borderRadius: Math.max(8, b.radius),
           background: b.colors.bg || primary, color: b.colors.text || readableTextOn(b.colors.bg || primary),
           fontWeight: 900,
-        }}>{b.text || (b.label === 'Deposit button' ? 'Deposit 500 ETB' : b.label)}</span>
+        }}><EditableText value={b.text || (b.label === 'Deposit button' ? 'Deposit 500 ETB' : b.label)} onCommit={editText} /></span>
       );
     case 'depositStatus':
-      return <Row icon="◷" title={b.label} sub="Last deposit completed · 500.00 ETB" right="✓" />;
+      return <Row icon="◷" title={b.label} sub="Last deposit completed · 500.00 ETB" right="✓" onTitle={editLabel} />;
     case 'depositHistory':
       return (
         <div style={{ display: 'grid', gap: 8, textAlign: 'left' }}>
-          <b>{b.label}</b>
+          <b><EditableText value={b.label} onCommit={editLabel} /></b>
           <Row icon="▭" title="500.00 ETB · Chapa" sub="Today" right="Completed" />
           <Row icon="▭" title="250.00 ETB · Telebirr" sub="Yesterday" right="Completed" />
         </div>
       );
     case 'userId':
-      return <Row icon="👤" title="User ID" sub="779060335" right="Copy" />;
+      return <Row icon="👤" title={b.label} sub="779060335" right="Copy" onTitle={editLabel} />;
     case 'invite':
       return (
         <Row icon="🎁" title={c.invite.label || b.label}
-          sub={b.text || c.invite.rewardText || 'Earn commission from friends you invite'} />
+          sub={b.text || c.invite.rewardText || 'Earn commission from friends you invite'}
+          onTitle={v => actions.apply(d => { d.c.invite.label = v.slice(0, 40) || d.c.invite.label; })}
+          onSub={v => actions.apply(d => { d.c.invite.rewardText = v.slice(0, 200); })} />
       );
     case 'referralEarnings':
-      return <Row icon="💵" title={b.label} sub="From invited friends" right="1,240 ETB" />;
+      return <Row icon="💵" title={b.label} sub="From invited friends" right="1,240 ETB" onTitle={editLabel} />;
     case 'promote':
-      return <Row icon="📢" title={b.label === 'Promote / earn' ? 'Promote & Earn' : b.label} sub={b.text || 'Share your link and earn'} />;
+      return <Row icon="📢" title={b.label} sub={b.text || 'Share your link and earn'} onTitle={editLabel} onSub={editText} />;
     case 'contact':
-      return <Row icon="💬" title={b.label === 'Contact us' ? 'Contact Us' : b.label} sub={b.text || 'Support on Telegram'} />;
+      return <Row icon="💬" title={b.label} sub={b.text || 'Support on Telegram'} onTitle={editLabel} onSub={editText} />;
     case 'terms':
-      return <Row icon="📄" title={b.label === 'Terms' ? 'Terms & Conditions' : b.label} sub={b.text || undefined} />;
+      return <Row icon="📄" title={b.label} sub={b.text || 'Read the rules'} onTitle={editLabel} onSub={editText} />;
     case 'withdraw':
-      return <Row icon="💸" title={b.label} sub="Commission to Telebirr / CBE / M-Pesa" />;
+      return <Row icon="💸" title={b.label} sub="Commission to Telebirr / CBE / M-Pesa" onTitle={editLabel} />;
     case 'settings':
-      return <Row icon="⚙️" title={b.label} />;
+      return <Row icon="⚙️" title={b.label} onTitle={editLabel} />;
     case 'theme':
-      return <Row icon="🌙" title={b.label} sub="Dark" />;
+      return <Row icon="🌙" title={b.label} sub="Dark" onTitle={editLabel} />;
     case 'language':
-      return <Row icon="🌐" title={b.label} sub="English" />;
+      return <Row icon="🌐" title={b.label} sub="English" onTitle={editLabel} />;
     case 'logout':
-      return <Row icon="🚪" title={b.label} />;
+      return <Row icon="🚪" title={b.label} onTitle={editLabel} />;
     case 'text':
-      return <div style={{ whiteSpace: 'pre-wrap' }}>{b.text || b.label}</div>;
+      return <div style={{ whiteSpace: 'pre-wrap' }}><EditableText multiline value={b.text || b.label} onCommit={editText} /></div>;
     case 'button':
       return (
         <span style={{
           display: 'inline-block', padding: '11px 22px', borderRadius: 999, fontWeight: 900,
           background: b.colors.bg || primary, color: b.colors.text || readableTextOn(b.colors.bg || primary),
-        }}>{b.text || b.label}</span>
+        }}><EditableText value={b.text || b.label} onCommit={editText} /></span>
       );
     case 'banner':
       return (
@@ -1191,13 +1612,13 @@ function BlockMock({ block: b, draft, onSelectSocial }: { block: LayoutBlock; dr
           padding: '6px 4px', borderRadius: Math.max(0, b.radius - 4),
           background: b.colors.bg ? 'transparent' : `linear-gradient(135deg, ${primary}, ${secondary})`,
           color: b.colors.text || readableTextOn(primary), fontWeight: 900,
-        }}>{b.text || b.label}</div>
+        }}><EditableText multiline value={b.text || b.label} onCommit={editText} /></div>
       );
     case 'spacer':
       return <div style={{ minHeight: Math.max(8, b.height || 24) }} aria-label="Spacer" />;
     case 'divider':
       return <div style={{ borderTop: `2px solid ${b.colors.border || b.colors.accent || 'rgba(255,255,255,.18)'}` }} />;
     default:
-      return <div>{b.text || b.label}</div>;
+      return <div><EditableText multiline value={b.text || b.label} onCommit={editText} /></div>;
   }
 }
