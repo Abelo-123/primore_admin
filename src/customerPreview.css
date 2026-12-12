@@ -993,3 +993,23 @@
 .cz-customer .global-header__custom-label{font-size:11px;font-weight:700;white-space:nowrap}
 .cz-customer .cz-header-el{cursor:pointer;border-radius:10px}
 .cz-customer .cz-header-el--selected{outline:2px solid var(--brand-secondary,#00f5d4);outline-offset:2px}
+
+/* One-card compact simulation, exact customer layout */
+.cz-customer .cz-block{background:transparent!important;border:none!important;padding:0!important;box-shadow:none!important}
+.cz-customer .global-header{padding:10px 16px 4px!important;margin:0!important}
+.cz-customer .news-ticker,.cz-customer .platform-grid,.cz-customer .selection-section,.cz-customer .top-services-block{margin:0 16px!important;box-sizing:border-box;max-width:calc(100% - 32px)}
+.cz-customer .news-ticker,.cz-customer .platform-grid,.cz-customer .selection-section{background:var(--block-bg,var(--page-card,rgba(18,26,43,.7)))!important;border:1px solid var(--block-border,var(--page-border,rgba(255,255,255,.08)))!important;border-radius:var(--block-radius,18px)!important;box-shadow:none!important}
+.cz-customer .news-ticker{padding:8px 12px!important;gap:8px;overflow:hidden}
+.cz-customer .news-ticker__badge{flex:0 0 auto!important;min-width:max-content!important;overflow:visible!important;text-overflow:clip!important;white-space:nowrap!important}
+.cz-customer .news-ticker__text-wrapper{min-width:0!important;flex:1 1 auto!important}
+.cz-customer .news-ticker--static .news-ticker__text-wrapper{overflow:visible!important}
+.cz-customer .platform-grid{padding:14px 8px!important;gap:14px 6px!important}
+.cz-customer .selection-section{padding:0!important;overflow:hidden}
+
+/* Exact customer social circles: card stays transparent, only the
+   round icon wrapper carries any custom background. No glyphs. */
+.cz-customer .platform-card{background:transparent!important;border:none!important;border-radius:0!important;box-shadow:none!important}
+.cz-customer .platform-card__icon-wrapper{width:56px!important;height:56px!important;max-width:100%;aspect-ratio:1;border-radius:50%!important}
+.cz-customer .platform-card__icon-wrapper svg{width:26px;height:26px;flex:0 0 auto}
+.cz-customer .platform-card--selected .platform-card__icon-wrapper,.cz-customer .cz-social--selected .platform-card__icon-wrapper{outline:2px solid var(--brand-secondary,#00f5d4);outline-offset:2px}
+.cz-customer .cz-place-order{width:100%;padding:16px;border:none;border-radius:12px;font-weight:700;font-size:15px;cursor:pointer;margin-top:8px}
