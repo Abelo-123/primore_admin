@@ -1,45 +1,139 @@
-import { useState, useEffect, useCallback } from 'react';
-import { 
-  getBroadcasts, 
-  createBroadcast, 
-  updateBroadcast, 
-  deleteBroadcast, 
-  getBroadcastMessages, 
-  updateSingleBroadcastMessage, 
-  deleteSingleBroadcastMessage, 
+import { useState, useEffect, useCallback, useRef } from 'react';
+import {
+  getBroadcasts,
+  previewBroadcast,
+  sendBroadcast,
+  cancelBroadcast,
+  uploadBroadcastPhoto,
+  searchBroadcastRecipients,
+  updateBroadcast,
+  deleteBroadcast,
+  getBroadcastMessages,
+  updateSingleBroadcastMessage,
+  deleteSingleBroadcastMessage,
   type AdminBroadcast,
-  type BroadcastMessageDetail
+  type AdminUser,
+  type BroadcastAudience,
+  type BroadcastMessageDetail,
+  type BroadcastPreview,
 } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
+import {
+  BackendUnavailable,
+  ConfirmModal,
+  ResellerHeader,
+  errorText,
+  isBackendUnavailable,
+  maskTgId,
+  maskUsername,
+  sanitizeBroadcastHtml,
+} from './pxShared';
+
+const AUDIENCES: Array<{ id: BroadcastAudience; label: string; hint: string; icon: string }> = [
+  { id: 'all', label: 'All users', hint: 'Everyone registered', icon: '👥' },
+  { id: 'paying', label: 'Paying users', hint: 'Users who have paid/deposited', icon: '💳' },
+  { id: 'new', label: 'New users', hint: 'Recently registered users', icon: '✨' },
+  { id: 'single', label: 'Single person', hint: 'Pick one recipient', icon: '👤' },
+];
+
+function audienceLabel(b: AdminBroadcast): string {
+  const a = String(b.audience || '').toLowerCase();
+  if (a === 'all') return 'All users';
+  if (a === 'paying') return 'Paying users';
+  if (a === 'new') return 'New users';
+  if (a === 'single') return b.recipient_tg_id ? `Single · ${maskTgId(b.recipient_tg_id)}` : 'Single person';
+  return 'All users';
+}
+
+function broadcastStatus(b: AdminBroadcast): string {
+  const s = String(b.status || '').toLowerCase();
+  if (s) return s;
+  if (b.scheduled_at && new Date(b.scheduled_at).getTime() > Date.now()) return 'scheduled';
+  return 'sent';
+}
+
+function isScheduled(b: AdminBroadcast): boolean {
+  return broadcastStatus(b) === 'scheduled';
+}
+
+function photoOf(b: AdminBroadcast): string {
+  return b.photo_url || b.image_url || '';
+}
+function btnTextOf(b: AdminBroadcast): string {
+  return b.button_text || b.btn_text || '';
+}
+function btnUrlOf(b: AdminBroadcast): string {
+  return b.button_url || b.btn_url || '';
+}
+function deliveredOf(b: AdminBroadcast): number {
+  return Number(b.delivered_count ?? b.sent_count ?? 0);
+}
+
+function validHttpUrl(value: string): boolean {
+  try {
+    const u = new URL(value);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/** Button is optional, but text and URL must be both set or both empty. */
+function buttonError(text: string, url: string): string {
+  const t = text.trim();
+  const u = url.trim();
+  if (!t && !u) return '';
+  if (t && !u) return 'Button URL is required when button text is set. Fill both, or clear both.';
+  if (!t && u) return 'Button text is required when a button URL is set. Fill both, or clear both.';
+  if (!validHttpUrl(u)) return 'Button URL must start with http:// or https://';
+  return '';
+}
 
 export function BroadcastPage() {
   const { showToast } = useAdmin();
   const [broadcasts, setBroadcasts] = useState<AdminBroadcast[]>([]);
   const [loading, setLoading] = useState(true);
+  const [backendDown, setBackendDown] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
 
-  // Compose / Create state
+  // Compose state (no hardcoded button text/URL defaults)
+  const [audience, setAudience] = useState<BroadcastAudience>('all');
   const [message, setMessage] = useState('');
-  const [imageUrl, setImageUrl] = useState('');
-  const [btnText, setBtnText] = useState('Open App 🎵');
-  const [btnUrl, setBtnUrl] = useState('https://musical-caramel-cae47e.netlify.app/');
+  const [photoUrl, setPhotoUrl] = useState('');
+  const [photoFileName, setPhotoFileName] = useState('');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoUploadError, setPhotoUploadError] = useState('');
+  const [btnText, setBtnText] = useState('');
+  const [btnUrl, setBtnUrl] = useState('');
+  const [scheduleLater, setScheduleLater] = useState(false);
+  const [scheduledAt, setScheduledAt] = useState('');
 
-  // Editing state
+  // Single recipient picker
+  const [recipientQuery, setRecipientQuery] = useState('');
+  const [recipientResults, setRecipientResults] = useState<AdminUser[]>([]);
+  const [recipientSearching, setRecipientSearching] = useState(false);
+  const [recipientError, setRecipientError] = useState('');
+  const [recipient, setRecipient] = useState<AdminUser | null>(null);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Dry-run preview
+  const [preview, setPreview] = useState<BroadcastPreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+
+  // Confirm / edit / delete / cancel / details
+  const [showSendConfirm, setShowSendConfirm] = useState(false);
   const [editingBroadcast, setEditingBroadcast] = useState<AdminBroadcast | null>(null);
   const [editMessage, setEditMessage] = useState('');
-  const [editImageUrl, setEditImageUrl] = useState('');
-  const [editBtnText, setEditBtnText] = useState('Open App 🎵');
-  const [editBtnUrl, setEditBtnUrl] = useState('https://musical-caramel-cae47e.netlify.app/');
-
-  // Delete state
+  const [editPhotoUrl, setEditPhotoUrl] = useState('');
+  const [editBtnText, setEditBtnText] = useState('');
+  const [editBtnUrl, setEditBtnUrl] = useState('');
   const [deletingBroadcast, setDeletingBroadcast] = useState<AdminBroadcast | null>(null);
-
-  // User-level Delivery Details state
-  const [viewingDetailsBroadcast, setViewingDetailsBroadcast] = useState<AdminBroadcast | null>(null);
+  const [cancellingBroadcast, setCancellingBroadcast] = useState<AdminBroadcast | null>(null);
+  const [viewingDetails, setViewingDetails] = useState<AdminBroadcast | null>(null);
   const [recipientMessages, setRecipientMessages] = useState<BroadcastMessageDetail[]>([]);
   const [loadingRecipients, setLoadingRecipients] = useState(false);
-
-  // Individual message edit state
   const [editingRecipientMessage, setEditingRecipientMessage] = useState<BroadcastMessageDetail | null>(null);
   const [recipientCustomText, setRecipientCustomText] = useState('');
   const [recipientCustomImage, setRecipientCustomImage] = useState('');
@@ -48,102 +142,242 @@ export function BroadcastPage() {
     setLoading(true);
     try {
       const data = await getBroadcasts();
-      setBroadcasts(data);
-    } catch (err: any) {
-      showToast('error', 'Failed to load broadcasts history');
+      const rows = Array.isArray(data)
+        ? data
+        : Array.isArray((data as any)?.broadcasts)
+          ? (data as any).broadcasts
+          : [];
+      setBroadcasts(rows);
+      setBackendDown(false);
+      setLoadError('');
+    } catch (err) {
+      setBackendDown(isBackendUnavailable(err));
+      setLoadError(errorText(err, 'Failed to load broadcast history'));
+      setBroadcasts([]);
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  // Any audience/recipient change invalidates the previous dry-run.
+  useEffect(() => {
+    setPreview(null);
+    setPreviewError('');
+  }, [audience, recipient?.tg_id]);
+
+  const searchRecipients = useCallback((query: string) => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(async () => {
+      setRecipientSearching(true);
+      setRecipientError('');
+      try {
+        const data = await searchBroadcastRecipients(query);
+        setRecipientResults(Array.isArray(data?.users) ? data.users : []);
+      } catch (err) {
+        setRecipientResults([]);
+        setRecipientError(
+          isBackendUnavailable(err)
+            ? 'User search unavailable: the backend did not respond.'
+            : errorText(err, 'User search failed'),
+        );
+      } finally {
+        setRecipientSearching(false);
+      }
+    }, 350);
+  }, []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    if (audience === 'single' && !recipient) searchRecipients(recipientQuery);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audience]);
 
-  const loadRecipients = async (broadcastId: number) => {
-    setLoadingRecipients(true);
+  const composeBtnError = buttonError(btnText, btnUrl);
+  const editBtnError = buttonError(editBtnText, editBtnUrl);
+  const scheduleError = scheduleLater
+    ? !scheduledAt
+      ? 'Pick a date and time, or turn scheduling off.'
+      : new Date(scheduledAt).getTime() <= Date.now()
+        ? 'Scheduled time must be in the future.'
+        : ''
+    : '';
+  const composeError =
+    !message.trim() && !photoUrl.trim()
+      ? 'Enter a message or a photo.'
+      : audience === 'single' && !recipient
+        ? 'Pick the single recipient first.'
+        : composeBtnError || scheduleError;
+
+  async function handlePhotoFile(file: File | null) {
+    if (!file) return;
+    setPhotoFileName(file.name);
+    setPhotoUploadError('');
+    setUploadingPhoto(true);
     try {
-      const data = await getBroadcastMessages(broadcastId);
-      setRecipientMessages(data);
-    } catch (err: any) {
-      showToast('error', 'Failed to load recipient details');
+      const res = await uploadBroadcastPhoto(file);
+      const url = res.photo_url || res.url || res.image_url || '';
+      if (!url) throw new Error('Upload finished but the backend returned no photo URL');
+      setPhotoUrl(url);
+      showToast('success', 'Photo uploaded');
+    } catch (err) {
+      setPhotoUploadError(
+        isBackendUnavailable(err)
+          ? 'Photo upload endpoint unavailable on the backend yet. Paste a photo URL instead.'
+          : errorText(err, 'Photo upload failed'),
+      );
     } finally {
-      setLoadingRecipients(false);
+      setUploadingPhoto(false);
     }
-  };
+  }
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!message.trim() && !imageUrl.trim()) {
-      showToast('error', 'Please enter a message or image URL');
+  async function handlePreview() {
+    if (audience === 'single' && !recipient) {
+      showToast('error', 'Pick the single recipient first');
       return;
     }
+    setPreviewLoading(true);
+    setPreviewError('');
+    try {
+      const res = await previewBroadcast(audience, recipient?.tg_id ? String(recipient.tg_id) : undefined);
+      setPreview(res);
+    } catch (err) {
+      setPreview(null);
+      setPreviewError(
+        isBackendUnavailable(err)
+          ? 'Dry-run preview endpoint unavailable on the backend yet. Recipient count is unknown; nothing was sent.'
+          : errorText(err, 'Dry-run preview failed'),
+      );
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
 
+  const previewCount = preview
+    ? Number(preview.count ?? preview.recipient_count ?? preview.total ?? NaN)
+    : NaN;
+  const previewSample = preview?.sample || preview?.recipients || [];
+
+  async function handleSend() {
+    if (composeError) {
+      showToast('error', composeError);
+      return;
+    }
     setActionLoading(true);
     try {
-      const res = await createBroadcast(
-        message.trim(), 
-        imageUrl.trim() || undefined,
-        btnText.trim() || undefined,
-        btnUrl.trim() || undefined
-      );
-      showToast('success', `Broadcast sent! Reached: ${res.sent_count}, Failed: ${res.failed_count}`);
+      const res = await sendBroadcast({
+        audience,
+        recipient_tg_id: audience === 'single' && recipient ? String(recipient.tg_id) : undefined,
+        message: message.trim(),
+        photo_url: photoUrl.trim() || undefined,
+        button_text: btnText.trim() || undefined,
+        button_url: btnUrl.trim() || undefined,
+        scheduled_at: scheduleLater && scheduledAt ? new Date(scheduledAt).toISOString() : undefined,
+      });
+      setShowSendConfirm(false);
+      if (scheduleLater) {
+        showToast('success', `Broadcast scheduled for ${new Date(scheduledAt).toLocaleString()}`);
+      } else {
+        const delivered = Number(res.delivered_count ?? res.sent_count ?? 0);
+        const failed = Number(res.failed_count ?? 0);
+        showToast('success', `Broadcast sent. Delivered: ${delivered}, Failed: ${failed}`);
+      }
       setMessage('');
-      setImageUrl('');
-      setBtnText('Open App 🎵');
-      setBtnUrl('https://musical-caramel-cae47e.netlify.app/');
-      load();
-    } catch (err: any) {
-      showToast('error', err.message || 'Failed to send broadcast');
+      setPhotoUrl('');
+      setPhotoFileName('');
+      setBtnText('');
+      setBtnUrl('');
+      setScheduleLater(false);
+      setScheduledAt('');
+      setPreview(null);
+      await load();
+    } catch (err) {
+      if (isBackendUnavailable(err)) setBackendDown(true);
+      showToast('error', errorText(err, 'Failed to send broadcast'));
     } finally {
       setActionLoading(false);
     }
-  };
+  }
 
-  const handleUpdate = async (e: React.FormEvent) => {
+  async function handleCancelScheduled() {
+    if (!cancellingBroadcast) return;
+    setActionLoading(true);
+    try {
+      await cancelBroadcast(cancellingBroadcast.id);
+      showToast('success', 'Scheduled broadcast cancelled');
+      setCancellingBroadcast(null);
+      await load();
+    } catch (err) {
+      showToast(
+        'error',
+        isBackendUnavailable(err)
+          ? 'Cancel endpoint unavailable on the backend yet. The broadcast is still scheduled.'
+          : errorText(err, 'Failed to cancel broadcast'),
+      );
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  async function handleUpdate(e: React.FormEvent) {
     e.preventDefault();
     if (!editingBroadcast) return;
-    if (!editMessage.trim() && !editImageUrl.trim()) {
-      showToast('error', 'Please enter a message or image URL');
+    if (!editMessage.trim() && !editPhotoUrl.trim()) {
+      showToast('error', 'Enter a message or photo URL');
       return;
     }
-
+    if (editBtnError) {
+      showToast('error', editBtnError);
+      return;
+    }
     setActionLoading(true);
     try {
       const res = await updateBroadcast(
-        editingBroadcast.id, 
-        editMessage.trim(), 
-        editImageUrl.trim() || undefined,
+        editingBroadcast.id,
+        editMessage.trim(),
+        editPhotoUrl.trim() || undefined,
         editBtnText.trim() || undefined,
-        editBtnUrl.trim() || undefined
+        editBtnUrl.trim() || undefined,
       );
-      showToast('success', `Broadcast updated! Edited ${res.updated_count} messages in active chats.`);
+      showToast('success', `Broadcast updated. Edited ${res.updated_count} messages in active chats.`);
       setEditingBroadcast(null);
-      load();
-    } catch (err: any) {
-      showToast('error', err.message || 'Failed to update broadcast');
+      await load();
+    } catch (err) {
+      showToast('error', errorText(err, 'Failed to update broadcast'));
     } finally {
       setActionLoading(false);
     }
-  };
+  }
 
-  const handleDelete = async () => {
+  async function handleDelete() {
     if (!deletingBroadcast) return;
     setActionLoading(true);
     try {
       const res = await deleteBroadcast(deletingBroadcast.id);
-      showToast('success', `Broadcast deleted! Removed ${res.deleted_count} messages from chats.`);
+      showToast('success', `Broadcast deleted. Removed ${res.deleted_count} messages from chats.`);
       setDeletingBroadcast(null);
-      load();
-    } catch (err: any) {
-      showToast('error', err.message || 'Failed to delete broadcast');
+      await load();
+    } catch (err) {
+      showToast('error', errorText(err, 'Failed to delete broadcast'));
     } finally {
       setActionLoading(false);
     }
-  };
+  }
 
-  // Custom User-level controls
-  const handleEditRecipientMessage = async (e: React.FormEvent) => {
+  async function loadRecipients(broadcastId: number) {
+    setLoadingRecipients(true);
+    try {
+      const data = await getBroadcastMessages(broadcastId);
+      setRecipientMessages(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setRecipientMessages([]);
+      showToast('error', errorText(err, 'Failed to load recipient details'));
+    } finally {
+      setLoadingRecipients(false);
+    }
+  }
+
+  async function handleEditRecipientMessage(e: React.FormEvent) {
     e.preventDefault();
     if (!editingRecipientMessage) return;
     setActionLoading(true);
@@ -151,62 +385,177 @@ export function BroadcastPage() {
       await updateSingleBroadcastMessage(
         editingRecipientMessage.id,
         recipientCustomText.trim(),
-        recipientCustomImage.trim() || undefined
+        recipientCustomImage.trim() || undefined,
       );
-      showToast('success', 'User-level message updated in real-time on Telegram!');
+      showToast('success', 'Message updated for that user on Telegram');
       setEditingRecipientMessage(null);
-      if (viewingDetailsBroadcast) {
-        loadRecipients(viewingDetailsBroadcast.id);
-      }
-    } catch (err: any) {
-      showToast('error', err.message || 'Failed to update message');
+      if (viewingDetails) loadRecipients(viewingDetails.id);
+    } catch (err) {
+      showToast('error', errorText(err, 'Failed to update message'));
     } finally {
       setActionLoading(false);
     }
-  };
+  }
 
-  const handleDeleteRecipientMessage = async (msgDetail: BroadcastMessageDetail) => {
-    if (!confirm(`Are you sure you want to delete this message for ${msgDetail.first_name || 'User'}? It will delete it from their Telegram chat.`)) {
-      return;
-    }
+  async function handleDeleteRecipientMessage(msg: BroadcastMessageDetail) {
+    if (!confirm(`Delete this message for ${msg.first_name || 'this user'}? It will be removed from their Telegram chat.`)) return;
     setActionLoading(true);
     try {
-      await deleteSingleBroadcastMessage(msgDetail.id);
-      showToast('success', 'Message deleted from Telegram chat!');
-      if (viewingDetailsBroadcast) {
-        loadRecipients(viewingDetailsBroadcast.id);
-      }
-    } catch (err: any) {
-      showToast('error', err.message || 'Failed to delete message');
+      await deleteSingleBroadcastMessage(msg.id);
+      showToast('success', 'Message deleted from that Telegram chat');
+      if (viewingDetails) loadRecipients(viewingDetails.id);
+    } catch (err) {
+      showToast('error', errorText(err, 'Failed to delete message'));
     } finally {
       setActionLoading(false);
     }
-  };
+  }
+
+  const audienceSummary = audience === 'single'
+    ? recipient
+      ? `Single person: ${recipient.first_name || 'User'}${recipient.username ? ` (@${recipient.username})` : ''} · TG ${maskTgId(recipient.tg_id)}`
+      : 'Single person: nobody picked yet'
+    : AUDIENCES.find(a => a.id === audience)?.label || audience;
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 380px', gap: 24, alignItems: 'start' }}>
-      
-      {/* Left Column: Compose & History */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-        
-        {/* Compose Broadcast */}
-        <div style={{
-          background: 'rgba(255, 255, 255, 0.02)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: 12,
-          padding: 24
-        }}>
-          <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span>📢</span> Create Advanced Broadcast
-          </h2>
-          
-          <form onSubmit={handleCreate}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20, paddingBottom: 40 }}>
+      <style>{`
+        .bc-layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:24px;align-items:start}
+        .bc-audiences{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+        .bc-two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+        .bc-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+        .bc-table{width:100%;border-collapse:collapse;font-size:13px;min-width:760px}
+        .bc-table th,.bc-table td{padding:10px 12px;text-align:left;vertical-align:top}
+        .bc-table thead tr{background:rgba(255,255,255,.05);border-bottom:1px solid var(--border-color)}
+        .bc-table tbody tr{border-bottom:1px solid rgba(255,255,255,.04)}
+        @media (max-width:1020px){.bc-layout{grid-template-columns:1fr}.bc-preview{position:static!important}}
+        @media (max-width:640px){.bc-audiences{grid-template-columns:1fr 1fr}.bc-two{grid-template-columns:1fr}}
+      `}</style>
+
+      <ResellerHeader title="Broadcasting" subtitle="Telegram broadcast to your users" />
+
+      {backendDown && (
+        <BackendUnavailable
+          title="Broadcast backend unavailable"
+          detail={`Could not load broadcast history (${loadError || 'no response'}). Composing is possible, but preview, sending and scheduling need the backend.`}
+          onRetry={load}
+          retrying={loading}
+        />
+      )}
+      {!backendDown && loadError && (
+        <BackendUnavailable title="Could not load broadcasts" detail={loadError} onRetry={load} retrying={loading} />
+      )}
+
+      <div className="bc-layout">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 24, minWidth: 0 }}>
+          {/* Compose */}
+          <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 12, padding: 24 }}>
+            <h2 style={{ fontSize: 18, fontWeight: 700, margin: '0 0 16px' }}>📢 Create Broadcast</h2>
+
             <div className="form-group" style={{ marginBottom: 16 }}>
-              <label className="form-label">Message Content</label>
+              <label className="form-label">Audience</label>
+              <div className="bc-audiences" role="radiogroup" aria-label="Broadcast audience">
+                {AUDIENCES.map(a => {
+                  const selected = audience === a.id;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setAudience(a.id)}
+                      style={{
+                        textAlign: 'left', cursor: 'pointer', borderRadius: 12, padding: '12px 14px',
+                        background: selected ? 'var(--accent-glow)' : 'rgba(255,255,255,0.03)',
+                        border: `1px solid ${selected ? 'var(--brand-primary)' : 'rgba(255,255,255,0.1)'}`,
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, fontSize: 14 }}>{a.icon} {a.label}</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>{a.hint}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {audience === 'single' && (
+              <div className="form-group" style={{ marginBottom: 16 }}>
+                <label className="form-label">Recipient</label>
+                {recipient ? (
+                  <div style={{
+                    display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+                    background: 'var(--accent-glow-soft)', border: '1px solid var(--border-active)',
+                    borderRadius: 10, padding: '10px 14px',
+                  }}>
+                    <span style={{ fontSize: 14 }}>
+                      <strong>{recipient.first_name || 'User'}</strong>
+                      {recipient.username ? ` @${recipient.username}` : ''}
+                      <span style={{ color: 'var(--text-muted)' }}> · TG {String(recipient.tg_id)}</span>
+                    </span>
+                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => setRecipient(null)}>
+                      Change
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <input
+                      type="search"
+                      className="form-input"
+                      placeholder="Search by name, @username or Telegram ID…"
+                      value={recipientQuery}
+                      onChange={e => { setRecipientQuery(e.target.value); searchRecipients(e.target.value); }}
+                      style={{ width: '100%', boxSizing: 'border-box' }}
+                      aria-label="Search recipient"
+                    />
+                    {recipientSearching && (
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>Searching users…</div>
+                    )}
+                    {recipientError && (
+                      <div style={{ fontSize: 12, color: '#f87171', marginTop: 8 }}>{recipientError}</div>
+                    )}
+                    {!recipientSearching && recipientResults.length > 0 && (
+                      <div style={{
+                        marginTop: 8, border: '1px solid var(--border-color)', borderRadius: 10,
+                        maxHeight: 240, overflowY: 'auto', background: 'rgba(0,0,0,0.25)',
+                      }}>
+                        {recipientResults.map(u => (
+                          <button
+                            key={String(u.tg_id)}
+                            type="button"
+                            onClick={() => setRecipient(u)}
+                            style={{
+                              display: 'flex', justifyContent: 'space-between', gap: 10, width: '100%',
+                              textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer',
+                              padding: '10px 14px', color: 'var(--text-primary)', fontSize: 13,
+                              borderBottom: '1px solid rgba(255,255,255,0.04)',
+                            }}
+                          >
+                            <span>
+                              <strong>{u.first_name || 'User'}</strong>
+                              {u.username ? <span style={{ color: 'var(--text-muted)' }}> @{u.username}</span> : null}
+                            </span>
+                            <span style={{ fontFamily: 'monospace', color: 'var(--text-muted)' }}>{String(u.tg_id)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {!recipientSearching && !recipientError && recipientResults.length === 0 && (
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
+                        No users found for this search.
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="form-group" style={{ marginBottom: 16 }}>
+              <label className="form-label">Message</label>
               <textarea
                 className="form-input"
                 rows={4}
-                placeholder="Type message content... Support HTML like <b>bold</b>, <i>italic</i>. Use {name} for personalization."
+                placeholder="Type the message… HTML like <b>bold</b> and <i>italic</i> is supported. Use {name} for personalization."
                 value={message}
                 onChange={e => setMessage(e.target.value)}
                 style={{ width: '100%', boxSizing: 'border-box' }}
@@ -214,376 +563,453 @@ export function BroadcastPage() {
             </div>
 
             <div className="form-group" style={{ marginBottom: 16 }}>
-              <label className="form-label">Image URL (Optional)</label>
+              <label className="form-label">Photo (optional) — upload or paste URL</label>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                <label className="btn btn--secondary btn--sm" style={{ cursor: uploadingPhoto ? 'wait' : 'pointer' }}>
+                  {uploadingPhoto ? 'Uploading…' : '⬆ Upload photo'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    disabled={uploadingPhoto}
+                    onChange={e => { handlePhotoFile(e.target.files?.[0] || null); e.target.value = ''; }}
+                  />
+                </label>
+                {photoFileName && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{photoFileName}</span>}
+                {photoUrl && (
+                  <button
+                    type="button" className="btn btn--secondary btn--sm"
+                    onClick={() => { setPhotoUrl(''); setPhotoFileName(''); }}
+                  >
+                    Remove photo
+                  </button>
+                )}
+              </div>
               <input
-                type="text"
+                type="url"
                 className="form-input"
                 placeholder="https://example.com/image.jpg"
-                value={imageUrl}
-                onChange={e => setImageUrl(e.target.value)}
-                style={{ width: '100%', boxSizing: 'border-box' }}
+                value={photoUrl}
+                onChange={e => setPhotoUrl(e.target.value)}
+                style={{ width: '100%', boxSizing: 'border-box', marginTop: 10 }}
+                aria-label="Photo URL"
               />
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 20 }}>
-              <div className="form-group">
-                <label className="form-label">Button Logo & Text</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="e.g. Open App 🎵"
-                  value={btnText}
-                  onChange={e => setBtnText(e.target.value)}
-                  style={{ width: '100%', boxSizing: 'border-box' }}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Button Web App URL</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="https://app.link"
-                  value={btnUrl}
-                  onChange={e => setBtnUrl(e.target.value)}
-                  style={{ width: '100%', boxSizing: 'border-box' }}
-                />
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button
-                type="submit"
-                className="btn btn--primary"
-                disabled={actionLoading || (!message.trim() && !imageUrl.trim())}
-              >
-                {actionLoading ? 'Broadcasting...' : '🚀 Launch Broadcast'}
-              </button>
-            </div>
-          </form>
-        </div>
-
-        {/* History List */}
-        <div style={{
-          background: 'rgba(255, 255, 255, 0.02)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: 12,
-          padding: 24
-        }}>
-          <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 20, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span>📜</span> Broadcast History
-          </h2>
-
-          {loading ? (
-            <div style={{ padding: 40, display: 'flex', justifyContent: 'center' }}>
-              <div className="spinner" />
-            </div>
-          ) : broadcasts.length === 0 ? (
-            <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
-              No broadcasts found. Send your first broadcast above!
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              {broadcasts.map(b => (
-                <div key={b.id} style={{
-                  background: 'rgba(255, 255, 255, 0.01)',
-                  border: '1px solid rgba(255, 255, 255, 0.04)',
-                  borderRadius: 8,
-                  padding: 16,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 12
-                }}>
-                  {/* Card Header */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                      📅 {new Date(b.created_at).toLocaleString()}
-                    </span>
-                    <div style={{ display: 'flex', gap: 12, fontSize: 12 }}>
-                      <span style={{ color: '#10b981' }}>Reached: <strong>{b.sent_count}</strong></span>
-                      <span style={{ color: '#ef4444' }}>Failed: <strong>{b.failed_count}</strong></span>
-                    </div>
-                  </div>
-
-                  {/* Card Body */}
-                  <div style={{ display: 'flex', gap: 16, alignItems: 'start', flexWrap: 'wrap' }}>
-                    {b.image_url && (
-                      <img
-                        src={b.image_url}
-                        alt="Broadcast"
-                        style={{
-                          width: 80,
-                          height: 80,
-                          objectFit: 'cover',
-                          borderRadius: 6,
-                          border: '1px solid rgba(255, 255, 255, 0.08)'
-                        }}
-                        onError={e => {
-                          (e.target as HTMLElement).style.display = 'none';
-                        }}
-                      />
-                    )}
-                    <div style={{ flex: 1, minWidth: 200 }}>
-                      <p style={{
-                        margin: 0,
-                        fontSize: 14,
-                        whiteSpace: 'pre-wrap',
-                        color: 'var(--text-primary)',
-                        lineHeight: 1.5
-                      }} dangerouslySetInnerHTML={{ __html: b.message || '<i>No text content</i>' }} />
-                      
-                      {/* Button Details */}
-                      <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Button Link:</span>
-                          <span style={{ fontSize: 11, color: 'var(--accent-hover)', fontFamily: 'monospace', wordBreak: 'break-all' }}>{b.btn_url}</span>
-                        </div>
-                        <div style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          alignSelf: 'flex-start',
-                          background: 'var(--accent-glow)',
-                          border: '1px solid var(--border-active)',
-                          padding: '6px 12px',
-                          borderRadius: 6,
-                          fontSize: 12,
-                          color: 'var(--accent-hover)',
-                          pointerEvents: 'none',
-                          marginTop: 4
-                        }}>
-                          <span>{b.btn_text || 'Open App 🎵'}</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Card Actions */}
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, borderTop: '1px solid rgba(255, 255, 255, 0.03)', paddingTop: 12 }}>
-                    <button
-                      className="btn btn--secondary btn--sm"
-                      onClick={() => {
-                        setViewingDetailsBroadcast(b);
-                        loadRecipients(b.id);
-                      }}
-                      style={{ padding: '6px 12px', fontSize: 12 }}
-                    >
-                      📊 Delivery & Control
-                    </button>
-                    <button
-                      className="btn btn--secondary btn--sm"
-                      onClick={() => {
-                        setEditingBroadcast(b);
-                        setEditMessage(b.message);
-                        setEditImageUrl(b.image_url || '');
-                        setEditBtnText(b.btn_text || 'Open App 🎵');
-                        setEditBtnUrl(b.btn_url || 'https://musical-caramel-cae47e.netlify.app/');
-                      }}
-                      style={{ padding: '6px 12px', fontSize: 12 }}
-                    >
-                      ✏️ Edit
-                    </button>
-                    <button
-                      className="btn btn--secondary btn--sm"
-                      onClick={() => setDeletingBroadcast(b)}
-                      style={{ padding: '6px 12px', fontSize: 12, color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.2)' }}
-                    >
-                      🗑️ Delete
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Right Column: Telegram Live Preview */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 24, position: 'sticky', top: 24 }}>
-        
-        {/* Telegram Live Preview */}
-        <div style={{
-          background: '#182533', 
-          borderRadius: 12,
-          border: '1px solid rgba(255, 255, 255, 0.05)',
-          overflow: 'hidden',
-          fontFamily: 'system-ui, -apple-system, sans-serif'
-        }}>
-          <div style={{
-            background: '#24303f',
-            padding: '12px 16px',
-            fontSize: 13,
-            fontWeight: 600,
-            borderBottom: '1px solid #101921',
-            color: '#fff',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8
-          }}>
-            <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#4bb543' }} />
-            Telegram Live Preview
-          </div>
-
-          <div style={{
-            padding: 16,
-            minHeight: 250,
-            background: 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'100\' height=\'100\' viewBox=\'0 0 100 100\'%3E%3Cpath d=\'M10 10h1v1h-1z\' fill=\'%23ffffff\' fill-opacity=\'.03\'/%3E%3C/svg%3E") #0e1621',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'flex-end'
-          }}>
-            {/* Bubble */}
-            <div style={{
-              background: '#182533',
-              borderRadius: '8px 8px 8px 0px',
-              padding: 10,
-              maxWidth: '85%',
-              alignSelf: 'flex-start',
-              border: '1px solid #233140',
-              boxShadow: '0 1px 2px rgba(0,0,0,0.3)',
-              color: '#f5f5f5',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8
-            }}>
-              {(imageUrl || editImageUrl) && (
+              {photoUploadError && (
+                <div style={{ fontSize: 12, color: '#f87171', marginTop: 8 }}>{photoUploadError}</div>
+              )}
+              {photoUrl.trim() && (
                 <img
-                  src={imageUrl || editImageUrl}
-                  alt="Preview"
-                  style={{
-                    width: '100%',
-                    borderRadius: 4,
-                    maxHeight: 140,
-                    objectFit: 'cover'
-                  }}
-                  onError={e => {
-                    (e.target as HTMLElement).style.display = 'none';
-                  }}
+                  src={photoUrl.trim()}
+                  alt="Broadcast photo preview"
+                  style={{ marginTop: 10, maxWidth: 220, maxHeight: 160, objectFit: 'cover', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)' }}
+                  onError={e => { (e.target as HTMLElement).style.display = 'none'; }}
                 />
               )}
-              
-              <div
-                style={{ fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: '18px', wordBreak: 'break-word' }}
-                dangerouslySetInnerHTML={{ __html: (message || editMessage || '<i>Compose message to preview...</i>').replace(/\n/g, '<br/>') }}
-              />
-
-              <div style={{ alignSelf: 'flex-end', fontSize: 10, color: '#7e909f', marginTop: 2 }}>
-                12:00
-              </div>
             </div>
 
-            {/* Telegram WebApp Inline Button */}
+            <div className="bc-two" style={{ marginBottom: 6 }}>
+              <div className="form-group">
+                <label className="form-label">Button text (optional)</label>
+                <input
+                  type="text" className="form-input" placeholder="e.g. Open App"
+                  value={btnText} onChange={e => setBtnText(e.target.value)}
+                  style={{ width: '100%', boxSizing: 'border-box' }}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Button URL (optional)</label>
+                <input
+                  type="url" className="form-input" placeholder="https://…"
+                  value={btnUrl} onChange={e => setBtnUrl(e.target.value)}
+                  style={{ width: '100%', boxSizing: 'border-box' }}
+                />
+              </div>
+            </div>
+            <div style={{ fontSize: 12, color: composeBtnError ? '#f87171' : 'var(--text-muted)', marginBottom: 16 }}>
+              {composeBtnError || 'Button is shown only when both text and URL are filled.'}
+            </div>
+
+            <div className="form-group" style={{ marginBottom: 16 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
+                <span className="toggle">
+                  <input type="checkbox" checked={scheduleLater} onChange={e => setScheduleLater(e.target.checked)} />
+                  <span className="toggle__slider" />
+                </span>
+                <span style={{ fontSize: 14, fontWeight: 600 }}>Schedule for later</span>
+              </label>
+              {scheduleLater && (
+                <>
+                  <input
+                    type="datetime-local"
+                    className="form-input"
+                    value={scheduledAt}
+                    onChange={e => setScheduledAt(e.target.value)}
+                    style={{ marginTop: 10, maxWidth: 320, width: '100%', boxSizing: 'border-box' }}
+                    aria-label="Scheduled date and time"
+                  />
+                  {scheduleError && <div style={{ fontSize: 12, color: '#f87171', marginTop: 6 }}>{scheduleError}</div>}
+                </>
+              )}
+            </div>
+
+            {/* Dry-run */}
             <div style={{
-              alignSelf: 'flex-start',
-              width: '85%',
-              marginTop: 6,
-              display: 'flex',
-              justifyContent: 'center'
+              background: 'rgba(0,0,0,0.25)', border: '1px solid var(--border-color)',
+              borderRadius: 12, padding: 16, marginBottom: 18,
             }}>
-              <div style={{
-                background: '#2b5278',
-                borderRadius: 4,
-                width: '100%',
-                padding: '8px 12px',
-                textAlign: 'center',
-                color: '#fff',
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                boxShadow: '0 1px 2px rgba(0,0,0,0.1)'
-              }}>
-                <span>{editingBroadcast ? editBtnText : btnText}</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>Dry-run preview</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Counts recipients and shows a masked sample. Sends nothing.
+                  </div>
+                </div>
+                <button
+                  type="button" className="btn btn--secondary btn--sm"
+                  disabled={previewLoading || (audience === 'single' && !recipient)}
+                  onClick={handlePreview}
+                >
+                  {previewLoading ? 'Counting…' : 'Run dry-run'}
+                </button>
               </div>
+              {previewError && <div style={{ fontSize: 13, color: '#f87171', marginTop: 10 }}>{previewError}</div>}
+              {preview && (
+                <div style={{ marginTop: 12, fontSize: 13 }}>
+                  <div>
+                    Audience <strong>{audienceSummary}</strong>
+                    {!Number.isNaN(previewCount)
+                      ? <> · <strong style={{ color: 'var(--brand-secondary)' }}>{previewCount}</strong> recipient(s)</>
+                      : ' · recipient count not returned by backend'}
+                  </div>
+                  {previewSample.length > 0 && (
+                    <ul style={{ margin: '8px 0 0', paddingLeft: 18, color: 'var(--text-muted)' }}>
+                      {previewSample.slice(0, 5).map((s, i) => (
+                        <li key={i}>
+                          {s.first_name || 'User'}
+                          {s.username ? ` ${maskUsername(s.username)}` : ''}
+                          {' · TG '}{maskTgId(s.tg_id)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
             </div>
 
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn--primary"
+                disabled={actionLoading || !!composeError}
+                onClick={() => setShowSendConfirm(true)}
+                title={composeError || undefined}
+              >
+                {scheduleLater ? '◷ Schedule Broadcast' : '🚀 Send Broadcast'}
+              </button>
+            </div>
+            {composeError && (message.trim() || photoUrl.trim() || audience === 'single') && (
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'right', marginTop: 8 }}>{composeError}</div>
+            )}
+          </div>
+
+          {/* History table */}
+          <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 12, padding: 24 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
+              <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>📜 Broadcast History</h2>
+              <button className="btn btn--secondary btn--sm" onClick={load} disabled={loading}>
+                {loading ? 'Refreshing…' : 'Refresh'}
+              </button>
+            </div>
+            {loading ? (
+              <div style={{ padding: 40, display: 'flex', justifyContent: 'center' }}><div className="spinner" /></div>
+            ) : broadcasts.length === 0 ? (
+              <div style={{ padding: 36, textAlign: 'center', color: 'var(--text-muted)' }}>
+                {backendDown ? 'History unavailable while the backend is down.' : 'No broadcasts yet. Compose your first one above.'}
+              </div>
+            ) : (
+              <div className="bc-table-wrap">
+                <table className="bc-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Message</th>
+                      <th>Audience</th>
+                      <th>Status</th>
+                      <th>Delivered</th>
+                      <th>Failed</th>
+                      <th style={{ textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {broadcasts.map(b => {
+                      const status = broadcastStatus(b);
+                      const photo = photoOf(b);
+                      return (
+                        <tr key={b.id}>
+                          <td style={{ whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>
+                            {b.created_at ? new Date(b.created_at).toLocaleString() : '—'}
+                            {b.scheduled_at && (
+                              <div style={{ fontSize: 11 }}>◷ {new Date(b.scheduled_at).toLocaleString()}</div>
+                            )}
+                          </td>
+                          <td style={{ maxWidth: 280 }}>
+                            <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+                              {photo && (
+                                <img
+                                  src={photo} alt=""
+                                  style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 6, flex: '0 0 auto' }}
+                                  onError={e => { (e.target as HTMLElement).style.display = 'none'; }}
+                                />
+                              )}
+                              <div style={{ minWidth: 0 }}>
+                                <div
+                                  style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
+                                  dangerouslySetInnerHTML={{
+                                    __html: sanitizeBroadcastHtml(b.message || '<i>No text content</i>'),
+                                  }}
+                                />
+                                {btnTextOf(b) && btnUrlOf(b) && (
+                                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, wordBreak: 'break-all' }}>
+                                    🔘 {btnTextOf(b)} → {btnUrlOf(b)}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td style={{ whiteSpace: 'nowrap' }}>{audienceLabel(b)}</td>
+                          <td>
+                            <span style={{
+                              fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 999,
+                              textTransform: 'capitalize',
+                              background: status === 'scheduled' ? 'var(--accent-glow)' : status === 'cancelled' || status === 'failed' ? 'rgba(239,68,68,0.15)' : 'var(--secondary-glow)',
+                              color: status === 'scheduled' ? 'var(--accent)' : status === 'cancelled' || status === 'failed' ? '#f87171' : 'var(--brand-secondary)',
+                            }}>
+                              {status}
+                            </span>
+                          </td>
+                          <td style={{ color: 'var(--brand-secondary)', fontWeight: 700 }}>{deliveredOf(b)}</td>
+                          <td style={{ color: Number(b.failed_count || 0) > 0 ? '#f87171' : 'var(--text-muted)', fontWeight: 700 }}>
+                            {Number(b.failed_count || 0)}
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                              <button
+                                className="btn btn--secondary btn--sm"
+                                onClick={() => { setViewingDetails(b); loadRecipients(b.id); }}
+                              >
+                                📊 Delivery
+                              </button>
+                              {isScheduled(b) && (
+                                <button
+                                  className="btn btn--secondary btn--sm"
+                                  style={{ color: '#f87171' }}
+                                  onClick={() => setCancellingBroadcast(b)}
+                                >
+                                  Cancel schedule
+                                </button>
+                              )}
+                              <button
+                                className="btn btn--secondary btn--sm"
+                                onClick={() => {
+                                  setEditingBroadcast(b);
+                                  setEditMessage(b.message || '');
+                                  setEditPhotoUrl(photoOf(b));
+                                  setEditBtnText(btnTextOf(b));
+                                  setEditBtnUrl(btnUrlOf(b));
+                                }}
+                              >
+                                ✏️ Edit
+                              </button>
+                              <button
+                                className="btn btn--secondary btn--sm"
+                                style={{ color: '#ef4444' }}
+                                onClick={() => setDeletingBroadcast(b)}
+                              >
+                                🗑️
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Guidelines */}
-        <div style={{
-          background: 'rgba(255, 255, 255, 0.02)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: 12,
-          padding: 20,
-          fontSize: 13,
-          lineHeight: 1.6,
-          color: 'var(--text-muted)'
-        }}>
-          <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10, marginTop: 0 }}>
-            ⚡ Advanced Control Panels
-          </h3>
-          <ul style={{ paddingLeft: 16, margin: 0 }}>
-            <li>You can view individual recipient statuses using <strong>Delivery & Control</strong>.</li>
-            <li>In the control panel, you can customize the message for a specific user to personalize it manually.</li>
-            <li>You can also delete the message for one specific user without affecting others.</li>
-          </ul>
+        {/* Telegram preview */}
+        <div className="bc-preview" style={{ display: 'flex', flexDirection: 'column', gap: 20, position: 'sticky', top: 24 }}>
+          <div style={{ background: '#182533', borderRadius: 12, border: '1px solid rgba(255,255,255,0.05)', overflow: 'hidden' }}>
+            <div style={{
+              background: '#24303f', padding: '12px 16px', fontSize: 13, fontWeight: 600,
+              borderBottom: '1px solid #101921', color: '#fff', display: 'flex', alignItems: 'center', gap: 8,
+            }}>
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--brand-secondary)' }} />
+              Telegram Preview · {audienceSummary}
+            </div>
+            <div style={{ padding: 16, minHeight: 220, background: '#0e1621', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+              <div style={{
+                background: '#182533', borderRadius: '8px 8px 8px 0', padding: 10, maxWidth: '88%',
+                alignSelf: 'flex-start', border: '1px solid #233140', color: '#f5f5f5',
+                display: 'flex', flexDirection: 'column', gap: 8,
+              }}>
+                {photoUrl.trim() && (
+                  <img
+                    src={photoUrl.trim()} alt="Preview"
+                    style={{ width: '100%', borderRadius: 4, maxHeight: 160, objectFit: 'cover' }}
+                    onError={e => { (e.target as HTMLElement).style.display = 'none'; }}
+                  />
+                )}
+                <div
+                  style={{ fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: '18px', wordBreak: 'break-word' }}
+                  dangerouslySetInnerHTML={{
+                    __html: sanitizeBroadcastHtml(
+                      (message || '<i>Compose a message to preview…</i>').replace(/\n/g, '<br/>'),
+                    ),
+                  }}
+                />
+                <div style={{ alignSelf: 'flex-end', fontSize: 10, color: '#7e909f' }}>
+                  {scheduleLater && scheduledAt ? `◷ ${new Date(scheduledAt).toLocaleString()}` : '12:00'}
+                </div>
+              </div>
+              {btnText.trim() && btnUrl.trim() && !composeBtnError && (
+                <div style={{
+                  alignSelf: 'flex-start', width: '88%', marginTop: 6, background: '#2b5278',
+                  borderRadius: 4, padding: '8px 12px', textAlign: 'center', color: '#fff',
+                  fontSize: 12, fontWeight: 600, boxSizing: 'border-box',
+                }}>
+                  {btnText.trim()}
+                </div>
+              )}
+            </div>
+          </div>
+          <div style={{
+            background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.08)',
+            borderRadius: 12, padding: 18, fontSize: 13, lineHeight: 1.6, color: 'var(--text-muted)',
+          }}>
+            <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', margin: '0 0 8px' }}>
+              Before you send
+            </h3>
+            <ul style={{ paddingLeft: 16, margin: 0 }}>
+              <li>Run the dry-run to see the recipient count first. It sends nothing.</li>
+              <li>Scheduled broadcasts can be cancelled from History before they go out.</li>
+              <li>Delivery shows each recipient (name, @username, Telegram ID) with sent/failed status.</li>
+            </ul>
+          </div>
         </div>
       </div>
 
-      {/* Edit Broadcast Modal */}
+      {/* Send confirm */}
+      {showSendConfirm && (
+        <ConfirmModal
+          title={scheduleLater ? 'Schedule this broadcast?' : 'Send this broadcast?'}
+          confirmLabel={scheduleLater ? 'Schedule broadcast' : 'Send now'}
+          busy={actionLoading}
+          onCancel={() => setShowSendConfirm(false)}
+          onConfirm={handleSend}
+        >
+          <p style={{ marginTop: 0 }}>
+            Audience: <strong>{audienceSummary}</strong>
+            {preview && !Number.isNaN(previewCount)
+              ? <> · <strong>{previewCount}</strong> recipient(s) from dry-run</>
+              : ' · no dry-run count (run the dry-run first if you want the exact count)'}
+          </p>
+          {scheduleLater && scheduledAt && (
+            <p>Scheduled for <strong>{new Date(scheduledAt).toLocaleString()}</strong>. It can be cancelled from History before then.</p>
+          )}
+          <div style={{
+            background: 'rgba(0,0,0,0.25)', border: '1px solid var(--border-color)', borderRadius: 10,
+            padding: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 13,
+          }}>
+            {message.trim() || '(photo only)'}
+          </div>
+          {photoUrl.trim() && <p style={{ fontSize: 12, color: 'var(--text-muted)', wordBreak: 'break-all' }}>Photo: {photoUrl.trim()}</p>}
+          {btnText.trim() && btnUrl.trim() && (
+            <p style={{ fontSize: 12, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+              Button: {btnText.trim()} → {btnUrl.trim()}
+            </p>
+          )}
+        </ConfirmModal>
+      )}
+
+      {cancellingBroadcast && (
+        <ConfirmModal
+          title="Cancel scheduled broadcast?"
+          confirmLabel="Cancel broadcast"
+          danger
+          busy={actionLoading}
+          onCancel={() => setCancellingBroadcast(null)}
+          onConfirm={handleCancelScheduled}
+        >
+          The broadcast scheduled for{' '}
+          <strong>{cancellingBroadcast.scheduled_at ? new Date(cancellingBroadcast.scheduled_at).toLocaleString() : 'later'}</strong>{' '}
+          to <strong>{audienceLabel(cancellingBroadcast)}</strong> will not be sent.
+        </ConfirmModal>
+      )}
+
+      {deletingBroadcast && (
+        <ConfirmModal
+          title="Delete broadcast?"
+          confirmLabel="Delete completely"
+          danger
+          busy={actionLoading}
+          onCancel={() => setDeletingBroadcast(null)}
+          onConfirm={handleDelete}
+        >
+          This removes the message from the Telegram chats of everyone who received it and wipes it from history.
+        </ConfirmModal>
+      )}
+
+      {/* Edit broadcast */}
       {editingBroadcast && (
         <div className="modal-overlay" onClick={() => setEditingBroadcast(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+          <div className="modal" onClick={e => e.stopPropagation()} style={{ width: 'min(560px, 94vw)', maxHeight: '90vh', overflowY: 'auto' }}>
             <div className="modal__header">
-              <h2 className="modal__title">✏️ Edit Active Broadcast</h2>
+              <h2 className="modal__title">✏️ Edit Broadcast</h2>
               <button className="modal__close" onClick={() => setEditingBroadcast(null)}>✕</button>
             </div>
-            
             <form onSubmit={handleUpdate}>
-              <div className="form-group" style={{ marginBottom: 16 }}>
-                <label className="form-label">Message Content</label>
+              <div className="form-group" style={{ marginBottom: 14 }}>
+                <label className="form-label">Message</label>
                 <textarea
-                  className="form-input"
-                  rows={5}
-                  value={editMessage}
+                  className="form-input" rows={5} value={editMessage}
                   onChange={e => setEditMessage(e.target.value)}
                   style={{ width: '100%', boxSizing: 'border-box' }}
                 />
               </div>
-
-              <div className="form-group" style={{ marginBottom: 16 }}>
-                <label className="form-label">Image URL</label>
+              <div className="form-group" style={{ marginBottom: 14 }}>
+                <label className="form-label">Photo URL</label>
                 <input
-                  type="text"
-                  className="form-input"
-                  value={editImageUrl}
-                  onChange={e => setEditImageUrl(e.target.value)}
+                  type="url" className="form-input" value={editPhotoUrl}
+                  onChange={e => setEditPhotoUrl(e.target.value)}
                   style={{ width: '100%', boxSizing: 'border-box' }}
                 />
               </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 20 }}>
+              <div className="bc-two" style={{ marginBottom: 6 }}>
                 <div className="form-group">
-                  <label className="form-label">Button Text</label>
+                  <label className="form-label">Button text</label>
                   <input
-                    type="text"
-                    className="form-input"
-                    value={editBtnText}
+                    type="text" className="form-input" value={editBtnText}
                     onChange={e => setEditBtnText(e.target.value)}
                     style={{ width: '100%', boxSizing: 'border-box' }}
                   />
                 </div>
-
                 <div className="form-group">
-                  <label className="form-label">Button Web App URL</label>
+                  <label className="form-label">Button URL</label>
                   <input
-                    type="text"
-                    className="form-input"
-                    value={editBtnUrl}
+                    type="url" className="form-input" value={editBtnUrl}
                     onChange={e => setEditBtnUrl(e.target.value)}
                     style={{ width: '100%', boxSizing: 'border-box' }}
                   />
                 </div>
               </div>
-
+              {editBtnError && <div style={{ fontSize: 12, color: '#f87171', marginBottom: 10 }}>{editBtnError}</div>}
               <div className="modal__footer">
                 <button type="button" className="btn btn--secondary" onClick={() => setEditingBroadcast(null)}>Cancel</button>
-                <button type="submit" className="btn btn--primary" disabled={actionLoading}>
-                  {actionLoading ? 'Updating Telegram...' : 'Save & Update Telegram'}
+                <button type="submit" className="btn btn--primary" disabled={actionLoading || !!editBtnError}>
+                  {actionLoading ? 'Updating Telegram…' : 'Save & update Telegram'}
                 </button>
               </div>
             </form>
@@ -591,116 +1017,83 @@ export function BroadcastPage() {
         </div>
       )}
 
-      {/* Delete Broadcast Modal */}
-      {deletingBroadcast && (
-        <div className="modal-overlay" onClick={() => setDeletingBroadcast(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
-            <div className="modal__header">
-              <h2 className="modal__title" style={{ color: '#ef4444' }}>⚠️ Delete Broadcast</h2>
-              <button className="modal__close" onClick={() => setDeletingBroadcast(null)}>✕</button>
-            </div>
-            <p style={{ color: 'var(--text-primary)', fontSize: 14, marginBottom: 12 }}>
-              Are you sure you want to delete this broadcast?
-            </p>
-            <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 20 }}>
-              This will remove the message from the chats of all users who received it on Telegram, and wipe it from DB history.
-            </p>
-            <div className="modal__footer">
-              <button className="btn btn--secondary" onClick={() => setDeletingBroadcast(null)}>Cancel</button>
-              <button className="btn btn--primary" style={{ background: '#ef4444', borderColor: '#ef4444' }} onClick={handleDelete} disabled={actionLoading}>
-                {actionLoading ? 'Deleting on Telegram...' : 'Yes, Delete Completely'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Delivery Logs & Controls Drawer / Modal */}
-      {viewingDetailsBroadcast && (
-        <div className="modal-overlay" onClick={() => setViewingDetailsBroadcast(null)}>
-          <div className="modal" style={{ maxWidth: '800px', width: '95%', maxHeight: '85vh', display: 'flex', flexDirection: 'column' }} onClick={e => e.stopPropagation()}>
+      {/* Delivery details */}
+      {viewingDetails && (
+        <div className="modal-overlay" onClick={() => setViewingDetails(null)}>
+          <div
+            className="modal" onClick={e => e.stopPropagation()}
+            style={{ width: 'min(820px, 95vw)', maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}
+          >
             <div className="modal__header" style={{ flexShrink: 0 }}>
-              <h2 className="modal__title">📊 Delivery & Controls Detail</h2>
-              <button className="modal__close" onClick={() => setViewingDetailsBroadcast(null)}>✕</button>
+              <h2 className="modal__title">📊 Delivery &amp; Controls</h2>
+              <button className="modal__close" onClick={() => setViewingDetails(null)}>✕</button>
             </div>
-            
-            <p style={{ color: 'var(--text-muted)', fontSize: 13, margin: '4px 0 16px 0', flexShrink: 0 }}>
-              Showing individual message delivery records for broadcast ID <strong>#{viewingDetailsBroadcast.id}</strong>. You can customize or delete messages for each user.
+            <p style={{ color: 'var(--text-muted)', fontSize: 13, margin: '4px 0 14px' }}>
+              Broadcast <strong>#{viewingDetails.id}</strong> · {audienceLabel(viewingDetails)} ·{' '}
+              {broadcastStatus(viewingDetails)} · delivered {deliveredOf(viewingDetails)}, failed{' '}
+              {Number(viewingDetails.failed_count || 0)}
             </p>
-
-            <div style={{ flexGrow: 1, overflowY: 'auto', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', background: 'rgba(0, 0, 0, 0.2)' }}>
+            <div style={{ flexGrow: 1, overflow: 'auto', border: '1px solid var(--border-color)', borderRadius: 10, background: 'rgba(0,0,0,0.2)' }}>
               {loadingRecipients ? (
-                <div style={{ padding: 40, display: 'flex', justifyContent: 'center' }}>
-                  <div className="spinner" />
-                </div>
+                <div style={{ padding: 40, display: 'flex', justifyContent: 'center' }}><div className="spinner" /></div>
               ) : recipientMessages.length === 0 ? (
-                <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
-                  No recipient records found.
-                </div>
+                <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>No recipient records found.</div>
               ) : (
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <table className="bc-table" style={{ minWidth: 640 }}>
                   <thead>
-                    <tr style={{ background: 'rgba(255, 255, 255, 0.05)', borderBottom: '1px solid var(--border-color)', textAlign: 'left' }}>
-                      <th style={{ padding: '10px 12px' }}>Recipient</th>
-                      <th style={{ padding: '10px 12px' }}>Telegram ID</th>
-                      <th style={{ padding: '10px 12px' }}>Message Body</th>
-                      <th style={{ padding: '10px 12px' }}>Status</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'right' }}>Actions</th>
+                    <tr>
+                      <th>Recipient</th>
+                      <th>Telegram ID</th>
+                      <th>Message</th>
+                      <th>Status</th>
+                      <th style={{ textAlign: 'right' }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {recipientMessages.map((rm) => (
-                      <tr key={rm.id} style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.03)' }}>
-                        <td style={{ padding: '10px 12px', fontWeight: 500 }}>
-                          <div>{rm.first_name || 'User'}</div>
+                    {recipientMessages.map(rm => (
+                      <tr key={rm.id}>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{rm.first_name || 'User'}</div>
                           {rm.username && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>@{rm.username}</div>}
                         </td>
-                        <td style={{ padding: '10px 12px', fontFamily: 'monospace', color: 'var(--text-muted)' }}>{rm.tg_id}</td>
-                        <td style={{ padding: '10px 12px', whiteSpace: 'pre-wrap', maxHeight: 80, overflow: 'hidden' }}>
-                          {rm.custom_message ? (
-                            <span style={{ color: '#fbbf24' }}>
-                              ⚠️ Customized:<br/>
-                              {rm.custom_message}
-                            </span>
-                          ) : (
-                            <span style={{ color: 'var(--text-muted)' }}>Default Broadcast</span>
-                          )}
+                        <td style={{ fontFamily: 'monospace', color: 'var(--text-muted)' }}>{rm.tg_id}</td>
+                        <td style={{ whiteSpace: 'pre-wrap', maxWidth: 240 }}>
+                          {rm.custom_message
+                            ? <span style={{ color: 'var(--accent)' }}>⚠️ Customized:<br />{rm.custom_message}</span>
+                            : <span style={{ color: 'var(--text-muted)' }}>Default broadcast</span>}
                         </td>
-                        <td style={{ padding: '10px 12px' }}>
+                        <td>
                           {rm.status === 'sent' ? (
-                            <span style={{ color: '#10b981' }}>✓ Sent</span>
+                            <span style={{ color: 'var(--brand-secondary)' }}>✓ Sent</span>
                           ) : (
-                            <span style={{ color: '#ef4444' }} title={rm.error_message || ''}>
+                            <span style={{ color: '#f87171' }}>
                               ✗ Failed
                               <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{rm.error_message || 'Unknown error'}</div>
                             </span>
                           )}
                         </td>
-                        <td style={{ padding: '10px 12px', textAlign: 'right' }}>
-                          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                            {rm.status === 'sent' && (
-                              <>
-                                <button 
-                                  className="btn btn--secondary btn--sm" 
-                                  onClick={() => {
-                                    setEditingRecipientMessage(rm);
-                                    setRecipientCustomText(rm.custom_message || viewingDetailsBroadcast.message);
-                                    setRecipientCustomImage(viewingDetailsBroadcast.image_url || '');
-                                  }}
-                                  style={{ padding: '4px 8px', fontSize: 11 }}
-                                >
-                                  ✏️ Edit Custom
-                                </button>
-                                <button 
-                                  className="btn btn--secondary btn--sm" 
-                                  onClick={() => handleDeleteRecipientMessage(rm)}
-                                  style={{ padding: '4px 8px', fontSize: 11, color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.2)' }}
-                                >
-                                  🗑️ Delete
-                                </button>
-                              </>
-                            )}
-                          </div>
+                        <td>
+                          {rm.status === 'sent' && (
+                            <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                              <button
+                                className="btn btn--secondary btn--sm"
+                                onClick={() => {
+                                  setEditingRecipientMessage(rm);
+                                  setRecipientCustomText(rm.custom_message || viewingDetails.message || '');
+                                  setRecipientCustomImage(photoOf(viewingDetails));
+                                }}
+                              >
+                                ✏️ Edit custom
+                              </button>
+                              <button
+                                className="btn btn--secondary btn--sm"
+                                style={{ color: '#ef4444' }}
+                                onClick={() => handleDeleteRecipientMessage(rm)}
+                              >
+                                🗑️ Delete
+                              </button>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -708,61 +1101,54 @@ export function BroadcastPage() {
                 </table>
               )}
             </div>
-
-            <div className="modal__footer" style={{ marginTop: 20, flexShrink: 0 }}>
-              <button className="btn btn--primary" onClick={() => setViewingDetailsBroadcast(null)}>Close Details</button>
+            <div className="modal__footer" style={{ marginTop: 16 }}>
+              <button className="btn btn--primary" onClick={() => setViewingDetails(null)}>Close</button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Editing Specific User Message Modal */}
-      {editingRecipientMessage && viewingDetailsBroadcast && (
+      {/* Edit one recipient's message */}
+      {editingRecipientMessage && viewingDetails && (
         <div className="modal-overlay" style={{ zIndex: 1000 }} onClick={() => setEditingRecipientMessage(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+          <div className="modal" onClick={e => e.stopPropagation()} style={{ width: 'min(520px, 94vw)' }}>
             <div className="modal__header">
               <h2 className="modal__title">✏️ Edit Message for User</h2>
               <button className="modal__close" onClick={() => setEditingRecipientMessage(null)}>✕</button>
             </div>
-            
             <form onSubmit={handleEditRecipientMessage}>
-              <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 16 }}>
-                You are customizing the Telegram message specifically for <strong>{editingRecipientMessage.first_name || 'User'}</strong> (ID: {editingRecipientMessage.tg_id}).
+              <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 14 }}>
+                Customizing the Telegram message for{' '}
+                <strong>{editingRecipientMessage.first_name || 'User'}</strong>
+                {editingRecipientMessage.username ? ` (@${editingRecipientMessage.username})` : ''}{' '}
+                · TG {editingRecipientMessage.tg_id}
               </p>
-              
-              <div className="form-group" style={{ marginBottom: 16 }}>
-                <label className="form-label">Custom Message Content</label>
+              <div className="form-group" style={{ marginBottom: 14 }}>
+                <label className="form-label">Custom message</label>
                 <textarea
-                  className="form-input"
-                  rows={5}
-                  value={recipientCustomText}
+                  className="form-input" rows={5} value={recipientCustomText}
                   onChange={e => setRecipientCustomText(e.target.value)}
                   style={{ width: '100%', boxSizing: 'border-box' }}
                 />
               </div>
-
-              <div className="form-group" style={{ marginBottom: 20 }}>
-                <label className="form-label">Image URL (Optional)</label>
+              <div className="form-group" style={{ marginBottom: 16 }}>
+                <label className="form-label">Photo URL (optional)</label>
                 <input
-                  type="text"
-                  className="form-input"
-                  value={recipientCustomImage}
+                  type="url" className="form-input" value={recipientCustomImage}
                   onChange={e => setRecipientCustomImage(e.target.value)}
                   style={{ width: '100%', boxSizing: 'border-box' }}
                 />
               </div>
-
               <div className="modal__footer">
                 <button type="button" className="btn btn--secondary" onClick={() => setEditingRecipientMessage(null)}>Cancel</button>
                 <button type="submit" className="btn btn--primary" disabled={actionLoading}>
-                  {actionLoading ? 'Updating Telegram...' : 'Save & Update Telegram'}
+                  {actionLoading ? 'Updating Telegram…' : 'Save & update Telegram'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
-
     </div>
   );
 }

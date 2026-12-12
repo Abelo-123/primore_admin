@@ -39,8 +39,10 @@ export function isLoggedIn(): boolean {
 
 async function adminFetch<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const token = getAdminToken();
+  const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    // Multipart uploads must let the browser set the boundary itself.
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     'Authorization': `Bearer ${token}`,
     ...(options?.headers as Record<string, string> || {}),
   };
@@ -441,6 +443,8 @@ export async function sendTelegramMessage(target: string, message: string, image
 
 // ─── Broadcasts ─────────────────────────────────────────────────
 
+export type BroadcastAudience = 'all' | 'paying' | 'new' | 'single';
+
 export interface AdminBroadcast {
   id: number;
   message: string;
@@ -450,6 +454,43 @@ export interface AdminBroadcast {
   created_at: string;
   sent_count: number;
   failed_count: number;
+  // Extended px-style fields (assumed backend contract; all optional so
+  // older rows without them still render).
+  audience?: BroadcastAudience | string | null;
+  recipient_tg_id?: string | number | null;
+  photo_url?: string | null;
+  button_text?: string | null;
+  button_url?: string | null;
+  scheduled_at?: string | null;
+  status?: 'scheduled' | 'sending' | 'sent' | 'failed' | 'cancelled' | string | null;
+  delivered_count?: number | null;
+  reseller_id?: string | null;
+}
+
+export interface BroadcastPayload {
+  audience: BroadcastAudience;
+  recipient_tg_id?: string;
+  message: string;
+  photo_url?: string;
+  button_text?: string;
+  button_url?: string;
+  scheduled_at?: string;
+}
+
+export interface BroadcastPreviewSample {
+  tg_id?: string | number | null;
+  first_name?: string | null;
+  username?: string | null;
+}
+
+export interface BroadcastPreview {
+  success?: boolean;
+  audience?: string;
+  count?: number;
+  total?: number;
+  recipient_count?: number;
+  sample?: BroadcastPreviewSample[];
+  recipients?: BroadcastPreviewSample[];
 }
 
 export interface BroadcastMessageDetail {
@@ -476,10 +517,91 @@ export async function createBroadcast(message: string, imageUrl?: string, btnTex
   });
 }
 
+/**
+ * Dry-run audience preview: recipient count + a small sample.
+ * POST /admin/broadcasts/preview { audience, recipient_tg_id }
+ * Never sends anything.
+ */
+export async function previewBroadcast(audience: BroadcastAudience, recipientTgId?: string): Promise<BroadcastPreview> {
+  return adminFetch<BroadcastPreview>('/admin/broadcasts/preview', {
+    method: 'POST',
+    body: JSON.stringify({ audience, recipient_tg_id: recipientTgId || undefined }),
+  });
+}
+
+/**
+ * Create (send now or schedule) a broadcast for an audience.
+ * Sends the px-style snake_case fields plus the legacy camelCase aliases
+ * the current backend already understands.
+ */
+export async function sendBroadcast(payload: BroadcastPayload): Promise<{
+  success: boolean;
+  broadcast_id?: number;
+  id?: number;
+  sent_count?: number;
+  delivered_count?: number;
+  failed_count?: number;
+  status?: string;
+  scheduled_at?: string | null;
+  message?: string;
+}> {
+  return adminFetch('/admin/broadcasts', {
+    method: 'POST',
+    body: JSON.stringify({
+      audience: payload.audience,
+      recipient_tg_id: payload.recipient_tg_id || undefined,
+      message: payload.message,
+      photo_url: payload.photo_url || undefined,
+      imageUrl: payload.photo_url || undefined,
+      button_text: payload.button_text || undefined,
+      btnText: payload.button_text || undefined,
+      button_url: payload.button_url || undefined,
+      btnUrl: payload.button_url || undefined,
+      scheduled_at: payload.scheduled_at || undefined,
+    }),
+  });
+}
+
+/** Cancel a scheduled (not yet sent) broadcast. */
+export async function cancelBroadcast(id: number): Promise<{ success: boolean; status?: string; message?: string }> {
+  return adminFetch(`/admin/broadcasts/${id}/cancel`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+/**
+ * Upload a broadcast photo (multipart, field name "photo").
+ * Returns the stored photo URL under photo_url / url / image_url.
+ */
+export async function uploadBroadcastPhoto(file: File): Promise<{ success?: boolean; photo_url?: string; url?: string; image_url?: string }> {
+  const form = new FormData();
+  form.append('photo', file);
+  return adminFetch('/admin/broadcasts/photo', {
+    method: 'POST',
+    body: form,
+  });
+}
+
+/** User search for the single-recipient picker. */
+export async function searchBroadcastRecipients(search: string): Promise<{ users: AdminUser[]; total: number }> {
+  const params = new URLSearchParams({ page: '1', limit: '50' });
+  if (search.trim()) params.append('search', search.trim());
+  return adminFetch(`/admin/users?${params}`);
+}
+
 export async function updateBroadcast(id: number, message: string, imageUrl?: string, btnText?: string, btnUrl?: string): Promise<{ success: boolean; updated_count: number; failed_count: number }> {
   return adminFetch(`/admin/broadcasts/${id}`, {
     method: 'PUT',
-    body: JSON.stringify({ message, imageUrl, btnText, btnUrl }),
+    body: JSON.stringify({
+      message,
+      imageUrl,
+      photo_url: imageUrl,
+      btnText,
+      button_text: btnText,
+      btnUrl,
+      button_url: btnUrl,
+    }),
   });
 }
 
@@ -607,16 +729,29 @@ export interface Holiday {
   id: number;
   name: string;
   discount_percent: number;
-  status: 'active' | 'inactive';
+  status: 'active' | 'inactive' | 'scheduled' | string;
   start_date: string | null;
   end_date: string | null;
   category: 'ethiopian' | 'international' | 'custom';
   is_recurring: boolean | number;
   description: string | null;
+  // Extended px-style fields (assumed backend contract; optional so older
+  // rows without them still render).
+  broadcast_enabled?: boolean | number | null;
+  notification_enabled?: boolean | number | null;
+  message?: string | null;
+  scheduled_start?: string | null;
+  scheduled_end?: string | null;
+  reseller_id?: string | null;
 }
 
-export async function getHolidays(): Promise<{ success: boolean; holidays: Holiday[] }> {
-  return adminFetch<{ success: boolean; holidays: Holiday[] }>('/admin/holidays');
+export async function getHolidays(): Promise<{
+  success: boolean;
+  holidays: Holiday[];
+  reseller_id?: string;
+  reseller_name?: string;
+}> {
+  return adminFetch('/admin/holidays');
 }
 
 export async function saveHoliday(holiday: Partial<Holiday>): Promise<{ success: boolean }> {
@@ -632,9 +767,16 @@ export async function deleteHoliday(id: number): Promise<{ success: boolean }> {
   });
 }
 
-export async function toggleHolidayStatus(id: number): Promise<{ success: boolean; status: 'active' | 'inactive' }> {
-  return adminFetch<{ success: boolean; status: 'active' | 'inactive' }>(`/admin/holidays/${id}/toggle`, {
+export async function toggleHolidayStatus(
+  id: number,
+  payload?: Partial<Holiday>,
+): Promise<{ success: boolean; status: string }> {
+  // Send the full intended state (status, dates, discount, message,
+  // broadcast/notification flags) so activation is not a bare flip the
+  // backend can apply to stale row data. Older backends ignore the body.
+  return adminFetch<{ success: boolean; status: string }>(`/admin/holidays/${id}/toggle`, {
     method: 'POST',
+    body: JSON.stringify(payload || {}),
   });
 }
 
