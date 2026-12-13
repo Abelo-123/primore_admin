@@ -3,7 +3,7 @@ import { getAdminServices, getDeposits, getOrders, getSettings, getUsers, update
 import { useAdmin } from '../../AdminApp';
 import {
   CUSTOM_BLOCK_TYPES, DEFAULT_CUSTOMIZATION, FUNCTIONAL_BLOCKS, PAGE_IDS, PAGE_LABELS,
-  HEADER_ICONS, SHAPE_KINDS, isCustomBlock, makeBlock, normalizeCustomization, shapeCssVars, variantFromCore,
+  HEADER_ICONS, SHAPE_KINDS, isCustomBlock, makeBlock, normalizeCustomization, shapeCssVars, transformVariantForMode, variantFromCore,
   type AppCustomization, type LayoutBlock, type NewsMode, type PageId, type ShapeKind, type ThemeMode, type ThemePreference,
 } from '../../customization';
 import {
@@ -22,6 +22,7 @@ import {
 interface VariantDraft { c: AppCustomization; primary: string; secondary: string }
 interface Draft extends VariantDraft {
   editingMode: ThemeMode;
+  canonicalMode: ThemeMode;
   defaultMode: ThemePreference;
   variants: Record<ThemeMode, VariantDraft>;
 }
@@ -39,12 +40,13 @@ function draftFromCustomization(c: AppCustomization, primary: string, secondary:
   const editingMode: ThemeMode = appearance.mode === 'dark' || appearance.mode === 'light'
     ? appearance.mode : legacyLight ? 'light' : 'dark';
   if (!c.appearance || !(c as any).__hasAppearance) {
-    variants[editingMode].primary = primary;
-    variants[editingMode].secondary = secondary;
+    variants.dark.primary = variants.light.primary = primary;
+    variants.dark.secondary = variants.light.secondary = secondary;
   }
   const current = variants[editingMode];
   return { c: structuredClone(current.c), primary: current.primary, secondary: current.secondary,
-    editingMode, defaultMode: appearance.mode, variants };
+    editingMode, canonicalMode: appearance.canonicalMode || editingMode,
+    defaultMode: appearance.mode, variants };
 }
 function forceThemeVisible(c: AppCustomization) {
   for (const b of c.layout.pages.more) if (b.type === 'theme') b.visible = true;
@@ -58,12 +60,34 @@ function syncDraftVariant(d: Draft) {
   const core = structuredClone(d.c); delete core.appearance;
   d.variants[d.editingMode] = { c: core, primary: d.primary, secondary: d.secondary };
 }
+// One canonical base: editing structure/brand in either preview mode
+// derives the other mode by surface contrast transform only.
+function syncCanonicalDraft(d: Draft, edited = false) {
+  if (edited) d.canonicalMode = d.editingMode;
+  if (!d.canonicalMode) d.canonicalMode = d.editingMode;
+  syncDraftVariant(d);
+  const source = d.variants[d.canonicalMode];
+  const other: ThemeMode = d.canonicalMode === 'dark' ? 'light' : 'dark';
+  const derived = transformVariantForMode(source.c, d.canonicalMode, other, source.primary, source.secondary);
+  const { brandPrimaryColor, brandSecondaryColor, ...core } = derived as any;
+  d.variants[other] = { c: core, primary: brandPrimaryColor, secondary: brandSecondaryColor };
+  d.variants[d.canonicalMode].primary = source.primary;
+  d.variants[d.canonicalMode].secondary = source.secondary;
+  if (d.editingMode === other) {
+    d.c = structuredClone(core); d.primary = brandPrimaryColor; d.secondary = brandSecondaryColor;
+  }
+}
+function draftSemantic(d: Draft): string {
+  const copy = structuredClone(d); syncCanonicalDraft(copy);
+  return JSON.stringify({ mode: copy.defaultMode, variants: copy.variants });
+}
 function draftPublishPayload(d: Draft): AppCustomization {
-  const copy = structuredClone(d); forceDraftThemeVisible(copy); syncDraftVariant(copy);
+  const copy = structuredClone(d); forceDraftThemeVisible(copy); syncCanonicalDraft(copy);
   const payloadVariant = (mode: ThemeMode) => variantFromCore(copy.variants[mode].c,
     copy.variants[mode].primary.toLowerCase(), copy.variants[mode].secondary.toLowerCase());
-  const core = structuredClone(copy.c); delete core.appearance;
-  return { ...core, appearance: { mode: copy.defaultMode, dark: payloadVariant('dark'), light: payloadVariant('light') } };
+  const core = structuredClone(copy.variants[copy.canonicalMode || copy.editingMode].c); delete core.appearance;
+  return { ...core, appearance: { mode: copy.defaultMode, canonicalMode: copy.canonicalMode || copy.editingMode,
+    dark: payloadVariant('dark'), light: payloadVariant('light') } };
 }
 type Selection =
   | { kind: 'block'; page: PageId; id: string }
@@ -201,6 +225,7 @@ export function CustomizationPage() {
   const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState('');
   const [page, setPage] = useState<PageId>('order');
+  const [builderTab, setBuilderTab] = useState<'theme' | 'shape' | 'history'>('theme');
   const [selection, setSelection] = useState<Selection>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [past, setPast] = useState<string[]>([]);
@@ -280,13 +305,13 @@ export function CustomizationPage() {
           const parsed = JSON.parse(raw);
           if (parsed?.resellerId === RESELLER_ID && parsed?.draft?.c) {
             const candidate: Draft = parsed.draft.variants && parsed.draft.editingMode
-              ? { ...parsed.draft, c: normalizeCustomization(parsed.draft.c),
+              ? { ...parsed.draft, canonicalMode: parsed.draft.canonicalMode || parsed.draft.editingMode, c: normalizeCustomization(parsed.draft.c),
                   variants: { dark: { ...parsed.draft.variants.dark, c: normalizeCustomization(parsed.draft.variants.dark.c) },
                               light: { ...parsed.draft.variants.light, c: normalizeCustomization(parsed.draft.variants.light.c) } } }
               : draftFromCustomization(normalizeCustomization(parsed.draft.c),
                   normalizeHex(parsed.draft.primary, initial.primary),
                   normalizeHex(parsed.draft.secondary, initial.secondary));
-            if (JSON.stringify(candidate) !== JSON.stringify(initial)) restored = candidate;
+            if (draftSemantic(candidate) !== draftSemantic(initial)) restored = candidate;
           }
         }
       } catch { scopedLocalRemove(CUSTOMIZATION_DRAFT_KEY); }
@@ -314,7 +339,7 @@ export function CustomizationPage() {
   // Publishing or discarding makes draft == live, which clears the key.
   useEffect(() => {
     if (!draft || !live) return;
-    if (JSON.stringify(draft) === JSON.stringify(live)) {
+    if (draftSemantic(draft) === draftSemantic(live)) {
       scopedLocalRemove(CUSTOMIZATION_DRAFT_KEY);
     } else {
       scopedLocalSet(CUSTOMIZATION_DRAFT_KEY, JSON.stringify({
@@ -324,11 +349,11 @@ export function CustomizationPage() {
   }, [draft, live]);
 
   const unsaved = useMemo(
-    () => !!draft && !!live && JSON.stringify(draft) !== JSON.stringify(live),
+    () => !!draft && !!live && draftSemantic(draft) !== draftSemantic(live),
     [draft, live],
   );
 
-  const apply = useCallback((mutate: (d: Draft) => void, coalesceKey = '') => {
+  const apply = useCallback((mutate: (d: Draft) => void, coalesceKey = '', canonicalSync = true) => {
     setReadyToPublish(false);
     setDraft(prev => {
       if (!prev) return prev;
@@ -336,7 +361,7 @@ export function CustomizationPage() {
       mutate(next);
       forceDraftThemeVisible(next);
       syncLegacy(prev.c, next.c);
-      syncDraftVariant(next);
+      if (canonicalSync) syncCanonicalDraft(next, true); else syncDraftVariant(next);
       const now = Date.now();
       const coalesce = coalesceKey && lastPush.current.key === coalesceKey && now - lastPush.current.at < 900;
       if (!coalesce) {
@@ -440,10 +465,9 @@ export function CustomizationPage() {
     try {
       await updateSetting('app_customization', JSON.stringify(draftPublishPayload(snapshot)));
       setLive(prev => { const n = prev ? { ...prev, c: snapshot.c } : prev; liveRef.current = n; return n; });
-      const brandVariant = snapshot.defaultMode === 'system' ? snapshot : snapshot.variants[snapshot.defaultMode];
-      await updateSetting('brand_primary_color', brandVariant.primary.toLowerCase());
+      await updateSetting('brand_primary_color', snapshot.primary.toLowerCase());
       setLive(prev => { const n = prev ? { ...prev, primary: snapshot.primary } : prev; liveRef.current = n; return n; });
-      await updateSetting('brand_secondary_color', brandVariant.secondary.toLowerCase());
+      await updateSetting('brand_secondary_color', snapshot.secondary.toLowerCase());
       liveRef.current = snapshot; setLive(snapshot);
       scopedLocalRemove(CUSTOMIZATION_DRAFT_KEY);
       setRestoredDraft(false);
@@ -482,38 +506,39 @@ export function CustomizationPage() {
       d.editingMode = mode;
       const v = d.variants[mode];
       d.c = structuredClone(v.c); d.primary = v.primary; d.secondary = v.secondary;
-    });
+    }, '', false);
     setSelection(null); setAppliedTemplate('');
   };
   const applyTemplate = (template: CustomizationTemplate) => {
-    if (template.mode !== draft.editingMode) switchMode(template.mode);
     apply(d => {
       const result = applyCustomizationTemplate(d.c, template);
-      d.c = result.c; d.primary = result.primary; d.secondary = result.secondary;
+      const derived = transformVariantForMode(result.c, template.mode, d.editingMode,
+        result.primary, result.secondary);
+      const { brandPrimaryColor, brandSecondaryColor, ...core } = derived as any;
+      d.c = core; d.primary = brandPrimaryColor; d.secondary = brandSecondaryColor;
     });
     setAppliedTemplate(template.name);
     setSelection(null);
-    showToast('info', `${template.name} applied to the ${template.mode} theme draft. Publish to save both themes.`);
+    showToast('info', `${template.name} applied as the shared base for Light and Black. Publish to save.`);
   };
 
   // Changed-section summary for the sticky bar + confirm dialog.
   const changedSections: string[] = [];
   if (draft.defaultMode !== live.defaultMode) changedSections.push('Default theme mode');
-  for (const mode of ['dark', 'light'] as ThemeMode[]) {
-    const a = live.variants[mode]; const b = draft.variants[mode];
-    const label = mode === 'dark' ? 'Black' : 'Light';
-    if (a.primary !== b.primary || a.secondary !== b.secondary) changedSections.push(`${label} brand colors`);
+  {
+    const a = live.variants.dark; const b = draft.variants.dark;
+    if (a.primary !== b.primary || a.secondary !== b.secondary) changedSections.push('Brand colors (both modes)');
     const section = (name: string, x: unknown, y: unknown) => {
-      if (JSON.stringify(x) !== JSON.stringify(y)) changedSections.push(`${label} ${name}`);
+      if (JSON.stringify(x) !== JSON.stringify(y)) changedSections.push(`${name} (both modes)`);
     };
-    section('layout blocks', a.c.layout.pages, b.c.layout.pages);
-    section('page styles', a.c.layout.pageStyles, b.c.layout.pageStyles);
-    section('social buttons', a.c.socials, b.c.socials);
-    section('bottom tabs', a.c.tabs, b.c.tabs);
+    section('Layout blocks', a.c.layout.pages, b.c.layout.pages);
+    section('Page styles', a.c.layout.pageStyles, b.c.layout.pageStyles);
+    section('Social buttons', a.c.socials, b.c.socials);
+    section('Bottom tabs', a.c.tabs, b.c.tabs);
     section('NEWS ticker', a.c.news, b.c.news);
-    section('header / profile', [a.c.header, a.c.profileButton], [b.c.header, b.c.profileButton]);
-    section('invite + features', [a.c.invite, a.c.features], [b.c.invite, b.c.features]);
-    section('shapes', a.c.shapes, b.c.shapes);
+    section('Header / profile', [a.c.header, a.c.profileButton], [b.c.header, b.c.profileButton]);
+    section('Invite + features', [a.c.invite, a.c.features], [b.c.invite, b.c.features]);
+    section('Shapes', a.c.shapes, b.c.shapes);
     section('History template', a.c.historyTemplate, b.c.historyTemplate);
   }
   const changeCount = changedSections.length;
@@ -586,177 +611,8 @@ export function CustomizationPage() {
         </div>
       )}
 
-      <section className="cz-templates" aria-label="Dark and light themes">
-        <div className="cz-templates__head">
-          <h3>Black theme + Light theme</h3>
-          <p>Pick a separate template and layout for each. Preview and edit both here.
-            Default Auto follows Telegram: black Telegram uses Black, white Telegram uses Light. Customers can override in More.</p>
-        </div>
-        <div className="cz-actions" role="tablist" aria-label="Editing theme">
-          {(['dark', 'light'] as ThemeMode[]).map(mode => (
-            <button key={mode} type="button" role="tab" aria-selected={draft.editingMode === mode}
-              className={`btn btn--sm ${draft.editingMode === mode ? 'btn--primary' : 'btn--secondary'}`}
-              onClick={() => switchMode(mode)}>
-              {mode === 'dark' ? '🌙 Black theme' : '☀️ Light theme'}{draft.editingMode === mode ? ' · editing' : ''}
-            </button>
-          ))}
-          <label className="cz-field" style={{ minWidth: 220 }}>
-            <span>Default for customers</span>
-            <select className="form-input" value={draft.defaultMode}
-              onChange={e => apply(d => { d.defaultMode = e.target.value as ThemePreference; })}>
-              <option value="system">Auto · Telegram theme (default)</option>
-              <option value="dark">Always black</option>
-              <option value="light">Always light</option>
-            </select>
-          </label>
-        </div>
-      </section>
-
-      {/* Templates */}
-      <section className="cz-templates" aria-label="Customization templates">
-        <div className="cz-templates__head">
-          <h3>{draft.editingMode === 'dark' ? '🌙 Black' : '☀️ Light'} templates for {RESELLER_NAME}</h3>
-          <p>
-            Pick a starting style. Applying a template changes only this unsaved draft
-            (Undo works, links and your text are kept). It never changes profit %,
-            discount % or balance. Publish saves the result for reseller {RESELLER_ID} only.
-            {appliedTemplate ? ` Last applied: ${appliedTemplate}.` : ''}
-          </p>
-        </div>
-        <div className="cz-templates__grid">
-          {CUSTOMIZATION_TEMPLATES.filter(t => t.mode === draft.editingMode).map(template => (
-            <article key={template.id} className="cz-template"
-              style={{ background: template.pageBg, color: template.pageText, borderColor: template.border }}>
-              <div className="cz-template__swatches" aria-hidden="true">
-                <span style={{ background: template.primary }} />
-                <span style={{ background: template.secondary }} />
-                <span style={{ background: template.cardBg, border: `1px solid ${template.border}` }} />
-                <span style={{ background: template.tab.bg, border: `1px solid ${template.border}` }} />
-              </div>
-              <h4>{template.name}</h4>
-              <p>{template.description}</p>
-              <small>
-                NEWS {template.news.mode} · shape {template.shapes?.social || 'circle'} · History {template.historyTemplate || 'table'} · radius {template.radius}px
-                {' '}· profile {template.profileButton.visible ? template.profileButton.label : 'hidden'}
-              </small>
-              <button type="button" className="btn btn--primary btn--sm"
-                onClick={() => applyTemplate(template)}>
-                Apply to {template.mode} draft
-              </button>
-            </article>
-          ))}
-        </div>
-      </section>
-
-
-      <section className="cz-templates" aria-label="Shape templates">
-        <div className="cz-templates__head">
-          <h3>◆ Shape templates · {draft.editingMode === 'dark' ? 'Black' : 'Light'}</h3>
-          <p>Choose circle, hexagon, square, rounded, pill, diamond, squircle, blob or arch for social icons, header icons, active tab, buttons and cards. Draft only until Done / Confirm Publish.</p>
-        </div>
-        <div className="cz-templates__grid">
-          {SHAPE_TEMPLATES.map(t => (
-            <article key={t.id} className="cz-template cz-shape-template">
-              <div className="cz-shape-preview" style={shapeCssVars(t.shapes) as any} aria-hidden="true">
-                <span className="cz-shape-preview__social">★</span><span className="cz-shape-preview__header">●</span>
-                <span className="cz-shape-preview__tab">▦</span><span className="cz-shape-preview__button">Button</span>
-              </div>
-              <h4>{t.name}</h4><p>{t.description}</p>
-              <small>{t.shapes.social} social · {t.shapes.header} header · {t.shapes.tab} tab · {t.shapes.button} button · {t.shapes.card} card</small>
-              <button type="button" className="btn btn--primary btn--sm" onClick={() => {
-                apply(d => { d.c.shapes = structuredClone(t.shapes); }); setPage('order');
-                showToast('info', `${t.name} shapes applied to ${draft.editingMode} draft.`);
-              }}>Apply shapes</button>
-            </article>
-          ))}
-        </div>
-        <div className="cz-shape-selectors">
-          {([['social','Social icons'],['header','Header icons'],['tab','Active tab'],['button','Buttons'],['card','Cards']] as const).map(([key,label]) => (
-            <label key={key} className="cz-field"><span>{label} shape</span>
-              <select className="form-input" value={c.shapes[key]}
-                onChange={e => apply(d => { d.c.shapes[key] = e.target.value as ShapeKind; })}>
-                {SHAPE_KINDS.map(k => <option key={k} value={k}>{k}</option>)}
-              </select></label>
-          ))}
-        </div>
-      </section>
-
-      <section className="cz-templates" aria-label="History templates">
-        <div className="cz-templates__head">
-          <h3>◷ History templates · {draft.editingMode === 'dark' ? 'Black' : 'Light'}</h3>
-          <p>Many History styles. Pick one and the phone opens History with your own orders. Filters and search stay. Draft only until Done / Confirm Publish.</p>
-        </div>
-        <div className="cz-templates__grid">
-          {HISTORY_TEMPLATE_GALLERY.map(t => (
-            <article key={t.id} className={`cz-template cz-history-template ${c.historyTemplate === t.id ? 'cz-template--active' : ''}`}>
-              <div className={`cz-history-mini history-variant--${t.id}`} aria-hidden="true">
-                <span><b>#79640041</b><em>Completed</em></span><span><b>#77132347</b><em>Processing</em></span>
-              </div>
-              <h4>{t.name}</h4><p>{t.description}</p>
-              <button type="button" className="btn btn--primary btn--sm" onClick={() => {
-                apply(d => { d.c.historyTemplate = t.id; }); setPage('history'); setSelection(null);
-                showToast('info', `${t.name} History applied to ${draft.editingMode} draft.`);
-              }}>{c.historyTemplate === t.id ? 'Selected' : 'Apply History'}</button>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <div className="cz-grid">
-        {/* Left: layers + library */}
-        <aside className="cz-panel cz-panel--left">
-          <h3 className="cz-panel__title">{PAGE_LABELS[page]} blocks</h3>
-          <p className="cz-hint">Drag to reorder, or use ↑ ↓. Click a block to edit it.</p>
-          <div>
-            {blocks.map((b, i) => (
-              <div
-                key={b.id}
-                className={`cz-layer ${selection?.kind === 'block' && selection.id === b.id ? 'cz-layer--active' : ''} ${b.visible ? '' : 'cz-layer--hidden'}`}
-                draggable
-                onDragStart={() => {
-                  dragRef.current = { page, id: b.id };
-                  setPast(p => [...p.slice(-99), JSON.stringify(draft)]); setFuture([]);
-                }}
-                onDragOver={e => { e.preventDefault(); if (dragRef.current) reorderBlock(dragRef.current.id, b.id, false); }}
-                onDragEnd={() => { dragRef.current = null; }}
-                onClick={() => setSelection({ kind: 'block', page, id: b.id })}
-              >
-                <span className="cz-layer__grip">⠿</span>
-                <span className="cz-layer__label">{b.label}<small>{b.type}{b.type === 'theme' ? ' · always on' : b.visible ? '' : ' · disabled'}</small></span>
-                {b.type !== 'theme' && <button type="button" className={b.visible ? 'cz-disable-btn' : 'cz-enable-btn'} title={b.visible ? 'Disable (moves to Disabled list)' : 'Enable'} onClick={e => { e.stopPropagation(); patchBlock(b.id, x => { x.visible = !x.visible; }); }}>{b.visible ? 'Disable' : 'Enable'}</button>}
-                <button type="button" title="Move up" onClick={e => { e.stopPropagation(); apply(d => { d.c.layout.pages[page] = move(d.c.layout.pages[page], i, -1); if (page === 'order') d.c.layout.orderCustomized = true; }); }}>↑</button>
-                <button type="button" title="Move down" onClick={e => { e.stopPropagation(); apply(d => { d.c.layout.pages[page] = move(d.c.layout.pages[page], i, 1); if (page === 'order') d.c.layout.orderCustomized = true; }); }}>↓</button>
-              </div>
-            ))}
-            {!blocks.length && <p className="cz-hint">No blocks on this page. Add one below.</p>}
-          </div>
-
-          <h3 className="cz-panel__title" style={{ marginTop: 18 }}>Add block</h3>
-          <div className="cz-library">
-            {CUSTOM_BLOCK_TYPES.map(t => (
-              <button key={t.type} type="button" className="btn btn--secondary btn--sm"
-                onClick={() => {
-                  const b = makeBlock(page, t.type);
-                  apply(d => { d.c.layout.pages[page].push(b); });
-                  setSelection({ kind: 'block', page, id: b.id });
-                }}>+ {t.label}</button>
-            ))}
-            {missingFunctional.map(f => (
-              <button key={f.type} type="button" className="btn btn--secondary btn--sm"
-                onClick={() => {
-                  apply(d => { d.c.layout.pages[page].push(makeBlock(page, f.type, f.label)); });
-                  setSelection({ kind: 'block', page, id: f.type });
-                }}>+ {f.label}</button>
-            ))}
-          </div>
-          <DisabledPanel draft={draft} apply={apply}
-            onOpen={(p, sel) => { if (p) setPage(p); setSelection(sel); }} />
-          <label className="cz-check">
-            <input type="checkbox" checked={showHidden} onChange={e => setShowHidden(e.target.checked)} />
-            Show disabled blocks as ghosts in simulation (off = disabled stays only in Disabled list)
-          </label>
-        </aside>
-
+      <div className="cz-builder">
+        <div className="cz-preview-sticky">
         {/* Center: phone simulation */}
         <section className="cz-stage">
           <div className="cz-pageswitch" role="tablist" aria-label="Simulation page">
@@ -824,6 +680,195 @@ export function CustomizationPage() {
               : 'Sample preview (your bot account data loads inside Telegram). Edit directly inside the phone, Publish saves for this reseller.'}
           </p>
         </section>
+
+        </div>
+        <div className="cz-controls">
+          <div className="cz-builder-tabs" role="tablist" aria-label="Customization builder">
+            {([['theme', 'Theme'], ['shape', 'Shape template'], ['history', 'History']] as const).map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={builderTab === id}
+                className={builderTab === id ? 'cz-builder-tab cz-builder-tab--active' : 'cz-builder-tab'}
+                onClick={() => { setBuilderTab(id); if (id === 'shape') setPage('order'); if (id === 'history') { setPage('history'); setSelection(null); } }}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {builderTab === 'theme' && (<>
+      <section className="cz-templates" aria-label="Dark and light themes">
+        <div className="cz-templates__head">
+          <h3>Black / Light night mode</h3>
+          <p>One shared design for both. Preview either mode here; layout, shapes, socials and ticker stay the same, only surface contrast changes.
+            Default Auto follows Telegram: black Telegram uses Black, white Telegram uses Light. Customers can override in More.</p>
+        </div>
+        <div className="cz-actions" role="tablist" aria-label="Editing theme">
+          {(['dark', 'light'] as ThemeMode[]).map(mode => (
+            <button key={mode} type="button" role="tab" aria-selected={draft.editingMode === mode}
+              className={`btn btn--sm ${draft.editingMode === mode ? 'btn--primary' : 'btn--secondary'}`}
+              onClick={() => switchMode(mode)}>
+              {mode === 'dark' ? '🌙 Black preview' : '☀️ Light preview'}{draft.editingMode === mode ? ' · editing' : ''}
+            </button>
+          ))}
+          <label className="cz-field" style={{ minWidth: 220 }}>
+            <span>Default for customers</span>
+            <select className="form-input" value={draft.defaultMode}
+              onChange={e => apply(d => { d.defaultMode = e.target.value as ThemePreference; }, '', false)}>
+              <option value="system">Auto · Telegram theme (default)</option>
+              <option value="dark">Always black</option>
+              <option value="light">Always light</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      {/* Templates */}
+      <section className="cz-templates" aria-label="Customization templates">
+        <div className="cz-templates__head">
+          <h3>Templates for {RESELLER_NAME} · shared Light + Black base</h3>
+          <p>
+            Pick a starting style. Applying a template changes only this unsaved draft
+            (Undo works, links and your text are kept). It never changes profit %,
+            discount % or balance. Publish saves the result for reseller {RESELLER_ID} only.
+            {appliedTemplate ? ` Last applied: ${appliedTemplate}.` : ''}
+          </p>
+        </div>
+        <div className="cz-templates__grid">
+          {CUSTOMIZATION_TEMPLATES.map(template => (
+            <article key={template.id} className="cz-template"
+              style={{ background: template.pageBg, color: template.pageText, borderColor: template.border }}>
+              <div className="cz-template__swatches" aria-hidden="true">
+                <span style={{ background: template.primary }} />
+                <span style={{ background: template.secondary }} />
+                <span style={{ background: template.cardBg, border: `1px solid ${template.border}` }} />
+                <span style={{ background: template.tab.bg, border: `1px solid ${template.border}` }} />
+              </div>
+              <h4>{template.name}</h4>
+              <p>{template.description}</p>
+              <small>
+                NEWS {template.news.mode} · shape {template.shapes?.social || 'circle'} · History {template.historyTemplate || 'table'} · radius {template.radius}px
+                {' '}· profile {template.profileButton.visible ? template.profileButton.label : 'hidden'}
+              </small>
+              <button type="button" className="btn btn--primary btn--sm"
+                onClick={() => applyTemplate(template)}>
+                Apply shared base
+              </button>
+            </article>
+          ))}
+        </div>
+      </section>
+
+
+          </>)}
+          {builderTab === 'shape' && (
+      <section className="cz-templates" aria-label="Shape templates">
+        <div className="cz-templates__head">
+          <h3>◆ Shape templates · both modes</h3>
+          <p>Choose circle, hexagon, square, rounded, pill, diamond, squircle, blob or arch for social icons, header icons, active tab, buttons and cards. Draft only until Done / Confirm Publish.</p>
+        </div>
+        <div className="cz-templates__grid">
+          {SHAPE_TEMPLATES.map(t => (
+            <article key={t.id} className="cz-template cz-shape-template">
+              <div className="cz-shape-preview" style={shapeCssVars(t.shapes) as any} aria-hidden="true">
+                <span className="cz-shape-preview__social">★</span><span className="cz-shape-preview__header">●</span>
+                <span className="cz-shape-preview__tab">▦</span><span className="cz-shape-preview__button">Button</span>
+              </div>
+              <h4>{t.name}</h4><p>{t.description}</p>
+              <small>{t.shapes.social} social · {t.shapes.header} header · {t.shapes.tab} tab · {t.shapes.button} button · {t.shapes.card} card</small>
+              <button type="button" className="btn btn--primary btn--sm" onClick={() => {
+                apply(d => { d.c.shapes = structuredClone(t.shapes); }); setPage('order');
+                showToast('info', `${t.name} shapes applied to both Light and Black.`);
+              }}>Apply shapes</button>
+            </article>
+          ))}
+        </div>
+        <div className="cz-shape-selectors">
+          {([['social','Social icons'],['header','Header icons'],['tab','Active tab'],['button','Buttons'],['card','Cards']] as const).map(([key,label]) => (
+            <label key={key} className="cz-field"><span>{label} shape</span>
+              <select className="form-input" value={c.shapes[key]}
+                onChange={e => apply(d => { d.c.shapes[key] = e.target.value as ShapeKind; })}>
+                {SHAPE_KINDS.map(k => <option key={k} value={k}>{k}</option>)}
+              </select></label>
+          ))}
+        </div>
+      </section>
+
+          )}
+          {builderTab === 'history' && (
+      <section className="cz-templates" aria-label="History templates">
+        <div className="cz-templates__head">
+          <h3>◷ History templates · both modes</h3>
+          <p>Many History styles. Pick one and the phone opens History with your own orders. Filters and search stay. Draft only until Done / Confirm Publish.</p>
+        </div>
+        <div className="cz-templates__grid">
+          {HISTORY_TEMPLATE_GALLERY.map(t => (
+            <article key={t.id} className={`cz-template cz-history-template ${c.historyTemplate === t.id ? 'cz-template--active' : ''}`}>
+              <div className={`cz-history-mini history-variant--${t.id}`} aria-hidden="true">
+                <span><b>#79640041</b><em>Completed</em></span><span><b>#77132347</b><em>Processing</em></span>
+              </div>
+              <h4>{t.name}</h4><p>{t.description}</p>
+              <button type="button" className="btn btn--primary btn--sm" onClick={() => {
+                apply(d => { d.c.historyTemplate = t.id; }); setPage('history'); setSelection(null);
+                showToast('info', `${t.name} History applied to both Light and Black.`);
+              }}>{c.historyTemplate === t.id ? 'Selected' : 'Apply History'}</button>
+            </article>
+          ))}
+        </div>
+      </section>
+
+          )}
+          {builderTab === 'theme' && (
+      <div className="cz-grid">
+        {/* Left: layers + library */}
+        <aside className="cz-panel cz-panel--left">
+          <h3 className="cz-panel__title">{PAGE_LABELS[page]} blocks</h3>
+          <p className="cz-hint">Drag to reorder, or use ↑ ↓. Click a block to edit it.</p>
+          <div>
+            {blocks.map((b, i) => (
+              <div
+                key={b.id}
+                className={`cz-layer ${selection?.kind === 'block' && selection.id === b.id ? 'cz-layer--active' : ''} ${b.visible ? '' : 'cz-layer--hidden'}`}
+                draggable
+                onDragStart={() => {
+                  dragRef.current = { page, id: b.id };
+                  setPast(p => [...p.slice(-99), JSON.stringify(draft)]); setFuture([]);
+                }}
+                onDragOver={e => { e.preventDefault(); if (dragRef.current) reorderBlock(dragRef.current.id, b.id, false); }}
+                onDragEnd={() => { dragRef.current = null; }}
+                onClick={() => setSelection({ kind: 'block', page, id: b.id })}
+              >
+                <span className="cz-layer__grip">⠿</span>
+                <span className="cz-layer__label">{b.label}<small>{b.type}{b.type === 'theme' ? ' · always on' : b.visible ? '' : ' · disabled'}</small></span>
+                {b.type !== 'theme' && <button type="button" className={b.visible ? 'cz-disable-btn' : 'cz-enable-btn'} title={b.visible ? 'Disable (moves to Disabled list)' : 'Enable'} onClick={e => { e.stopPropagation(); patchBlock(b.id, x => { x.visible = !x.visible; }); }}>{b.visible ? 'Disable' : 'Enable'}</button>}
+                <button type="button" title="Move up" onClick={e => { e.stopPropagation(); apply(d => { d.c.layout.pages[page] = move(d.c.layout.pages[page], i, -1); if (page === 'order') d.c.layout.orderCustomized = true; }); }}>↑</button>
+                <button type="button" title="Move down" onClick={e => { e.stopPropagation(); apply(d => { d.c.layout.pages[page] = move(d.c.layout.pages[page], i, 1); if (page === 'order') d.c.layout.orderCustomized = true; }); }}>↓</button>
+              </div>
+            ))}
+            {!blocks.length && <p className="cz-hint">No blocks on this page. Add one below.</p>}
+          </div>
+
+          <h3 className="cz-panel__title" style={{ marginTop: 18 }}>Add block</h3>
+          <div className="cz-library">
+            {CUSTOM_BLOCK_TYPES.map(t => (
+              <button key={t.type} type="button" className="btn btn--secondary btn--sm"
+                onClick={() => {
+                  const b = makeBlock(page, t.type);
+                  apply(d => { d.c.layout.pages[page].push(b); });
+                  setSelection({ kind: 'block', page, id: b.id });
+                }}>+ {t.label}</button>
+            ))}
+            {missingFunctional.map(f => (
+              <button key={f.type} type="button" className="btn btn--secondary btn--sm"
+                onClick={() => {
+                  apply(d => { d.c.layout.pages[page].push(makeBlock(page, f.type, f.label)); });
+                  setSelection({ kind: 'block', page, id: f.type });
+                }}>+ {f.label}</button>
+            ))}
+          </div>
+          <DisabledPanel draft={draft} apply={apply}
+            onOpen={(p, sel) => { if (p) setPage(p); setSelection(sel); }} />
+          <label className="cz-check">
+            <input type="checkbox" checked={showHidden} onChange={e => setShowHidden(e.target.checked)} />
+            Show disabled blocks as ghosts in simulation (off = disabled stays only in Disabled list)
+          </label>
+        </aside>
 
         {/* Right: inspector */}
         <aside className="cz-panel cz-panel--right">
@@ -932,6 +977,10 @@ export function CustomizationPage() {
         </aside>
       </div>
 
+          )}
+        </div>
+      </div>
+
       {/* Always-visible action bar: Done / Discard / Confirm Publish.
           Fixed above the bottom of the screen on mobile and desktop so
           admin never has to hunt for a confirm button after a change. */}
@@ -960,7 +1009,7 @@ export function CustomizationPage() {
             {confirmAction === 'publish' ? (
               <>
                 <p>Publish {changeCount} changed section{changeCount === 1 ? '' : 's'} for <strong>{RESELLER_NAME}</strong> ({RESELLER_ID})?
-                  Black and Light themes save together. Default for customers: <strong>{draft.defaultMode === 'system' ? 'Auto · Telegram theme' : draft.defaultMode === 'dark' ? 'Always black' : 'Always light'}</strong>.
+                  One shared design saves for Black and Light together. Default for customers: <strong>{draft.defaultMode === 'system' ? 'Auto · Telegram theme' : draft.defaultMode === 'dark' ? 'Always black' : 'Always light'}</strong>.
                   Profit %, discount % and balance do not change.</p>
                 {changedSections.length > 0 && (
                   <ul className="cz-confirm__list">
@@ -1003,7 +1052,7 @@ interface DisabledItem {
 }
 function DisabledPanel({ draft, apply, onOpen }: {
   draft: Draft;
-  apply: (fn: (d: Draft) => void, key?: string) => void;
+  apply: (fn: (d: Draft) => void, key?: string, canonicalSync?: boolean) => void;
   onOpen: (page: PageId | null, selection: Selection) => void;
 }) {
   const c = draft.c;
@@ -1332,7 +1381,7 @@ function SocialInspector({ social, patch }: { social: Draft['c']['socials'][numb
 }
 
 function LegacyPanels({ draft, apply }: {
-  draft: Draft; apply: (fn: (d: Draft) => void, key?: string) => void;
+  draft: Draft; apply: (fn: (d: Draft) => void, key?: string, canonicalSync?: boolean) => void;
 }) {
   const c = draft.c;
   return (
@@ -1422,7 +1471,7 @@ function LegacyPanels({ draft, apply }: {
 
 // ─── Inline WYSIWYG editing inside the phone ────────────────────
 interface InlineActions {
-  apply: (fn: (d: Draft) => void, key?: string) => void;
+  apply: (fn: (d: Draft) => void, key?: string, canonicalSync?: boolean) => void;
   patchBlock: (id: string, fn: (b: LayoutBlock) => void, key?: string) => void;
   patchTab: (id: string, fn: (t: Draft['c']['tabs'][number]) => void, key?: string) => void;
   patchSocial: (id: string, fn: (s: Draft['c']['socials'][number]) => void, key?: string) => void;
@@ -2062,7 +2111,7 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
             return (
             <div
               key={b.id}
-              data-cz-block={b.id}
+              data-cz-block={b.id} data-cz-type={b.type}
               draggable={!selected}
               onDragStart={e => { e.stopPropagation(); onDragStart(b.id); }}
               onDragOver={e => { e.preventDefault(); onDragOver(b.id); }}
@@ -2072,12 +2121,12 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
               style={{
                 width: `${b.width}%`, maxWidth: '100%', boxSizing: 'border-box', marginInline: 'auto',
                 marginTop: b.margin, marginBottom: b.margin,
-                height: b.height || undefined, minHeight: b.height || undefined,
+                height: b.type === 'socials' ? undefined : b.height || undefined, minHeight: b.type === 'socials' ? undefined : b.height || undefined,
                 // Functional mock already is the one customer card; wrapper
                 // stays flat so simulation has no double border/padding.
                 padding: isCustomBlock(b.type) ? b.padding || undefined : 0,
                 borderRadius: isCustomBlock(b.type) ? b.radius || undefined : undefined, lineHeight: 1.3,
-                zoom: b.font && b.font !== 14 ? b.font / 14 : undefined,
+                zoom: b.type !== 'socials' && b.font && b.font !== 14 ? b.font / 14 : undefined,
                 textAlign: b.align, overflowWrap: 'anywhere',
                 color: b.colors.text ? ensureContrast(b.colors.text, b.colors.bg || style.bg || '#080d19', 4.5, readableTextOn(b.colors.bg || style.bg || '#080d19')) : undefined,
                 background: isCustomBlock(b.type) ? b.colors.bg || undefined : 'transparent',
@@ -2801,7 +2850,7 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
                       const v = d.variants[value];
                       d.c = structuredClone(v.c); d.primary = v.primary; d.secondary = v.secondary;
                     }
-                  });
+                  }, '', false);
                 }}
               >
                 {draft.defaultMode === value ? '✓ ' : ''}{label}
