@@ -1894,3 +1894,19 @@ a {
 .cz-history-mini.history-variant--original-panel span{border:0;border-bottom:1px solid var(--border-color,rgba(255,255,255,.12));border-radius:0;padding:7px 9px}
 .cz-history-mini.history-variant--original-panel span:last-child{border-bottom:0}
 .cz-history-mini.history-variant--original-panel em{font-size:9px;text-transform:uppercase;letter-spacing:.04em}
+
+/* Top-toolbar Disabled drawer: enable anything, preview below */
+.cz-disabled-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 800; }
+.cz-disabled-btn--open { border-color: var(--brand-primary, #ffd700) !important; color: var(--brand-primary, #ffd700) !important; }
+.cz-disabled-count { min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--brand-primary, #ffd700);
+  color: #111; font-size: 11px; font-weight: 900; line-height: 1.5; text-align: center; }
+.cz-disabled-drawer { border: 1px solid var(--brand-primary, #ffd700); border-radius: 14px;
+  padding: 12px; margin: 0 0 12px; max-height: 46vh; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--surface, rgba(127,127,127,.08)); }
+.cz-disabled-drawer__head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.cz-disabled-drawer__head strong { font-size: 15px; }
+.cz-disabled-drawer__head span { flex: 1 1 160px; min-width: 0; font-size: 12px; opacity: .75; }
+@media (max-width: 640px) {
+  .cz-disabled-drawer { max-height: 42vh; padding: 10px; border-radius: 12px; }
+  .cz-disabled-drawer__head .btn { flex: 0 0 auto; min-height: 34px; padding: 6px 10px; }
+}
