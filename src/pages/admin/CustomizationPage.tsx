@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getAdminServices, getDeposits, getOrders, getSettings, getUsers, updateSetting } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
 import {
-  CUSTOM_BLOCK_TYPES, DEFAULT_CUSTOMIZATION, FUNCTIONAL_BLOCKS, PAGE_IDS, PAGE_LABELS,
+  CUSTOM_BLOCK_TYPES, CONTROL_DEFS, DEFAULT_CUSTOMIZATION, FUNCTIONAL_BLOCKS, PAGE_IDS, PAGE_LABELS,
   HEADER_ICONS, SHAPE_KINDS, isCustomBlock, makeBlock, normalizeCustomization, shapeCssVars, transformVariantForMode, variantFromCore,
   DEFAULT_HISTORY_COLORS, historyColorCssVars,
   type AppCustomization, type HistoryColors, type LayoutBlock, type NewsMode, type PageId, type ShapeKind, type ThemeMode, type ThemePreference,
@@ -512,9 +512,12 @@ export function CustomizationPage() {
       ...c.socials.map(s => s.target),
       c.profileButton.action === 'url' ? c.profileButton.url : '',
       ...PAGE_IDS.flatMap(p => c.layout.pages[p].map(b => b.url)),
+      ...PAGE_IDS.flatMap(p => c.layout.pages[p].map(b => b.imageUrl || '')),
+      c.profileButton.imageUrl || '',
+      ...Object.values(c.controls || {}).map(x => x.imageUrl),
     ].filter(Boolean);
-    if (urls.some(u => !/^https:\/\/[^\s<>"']+$/i.test(u))) {
-      setError('Links must start with https://'); return false;
+    if (urls.some(u => !(/^https:\/\/[^\s<>"']+$/i.test(u) || /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(u)))) {
+      setError('Links and photos must start with https:// (uploaded photos are saved automatically)'); return false;
     }
     if (c.profileButton.action === 'url' && !c.profileButton.url) {
       setError('Enter the custom profile button link, or choose another button action.'); return false;
@@ -523,6 +526,8 @@ export function CustomizationPage() {
       draft.primary, draft.secondary, ...Object.values(c.historyColors || {}),
       ...c.tabs.flatMap(t => [t.textColor, t.bgColor, t.activeColor, t.iconColor]),
       ...c.socials.flatMap(x => [x.textColor, x.iconColor, x.bgColor]),
+      ...Object.values(c.controls || {}).flatMap(x => [x.textColor, x.bgColor, x.borderColor]),
+      ...Object.values(c.depositPresetStyle || {}).filter(x => typeof x === 'string'),
       ...PAGE_IDS.flatMap(p => [
         c.layout.pageStyles[p].bg, c.layout.pageStyles[p].text,
         ...c.layout.pages[p].flatMap(b => Object.values(b.colors)),
@@ -624,6 +629,8 @@ export function CustomizationPage() {
     section('Shapes', a.c.shapes, b.c.shapes);
     section('History template', a.c.historyTemplate, b.c.historyTemplate);
     section('History colors', a.c.historyColors, b.c.historyColors);
+    section('Buttons', a.c.controls, b.c.controls);
+    section('Deposit amount presets', [a.c.depositPresets, a.c.depositPresetStyle], [b.c.depositPresets, b.c.depositPresetStyle]);
   }
   const changeCount = changedSections.length;
   const disabledCount = collectDisabledItems(c).length;
@@ -1097,6 +1104,34 @@ export function CustomizationPage() {
             ))}
           </details>
 
+          <details className="cz-details" open>
+            <summary>🔘 Every button · edit / disable</summary>
+            <p className="cz-hint">Tap a button to edit its label, icon/photo, colours, shape and size in the editor sheet. Disable hides it for customers and moves it to the Disabled list. Add Funds and amount presets are here too.</p>
+            <div className="cz-layer" onClick={() => { setPage('order'); setSelection({ kind: 'element', id: 'profileButton' }); }}>
+              <span className="cz-layer__label">{c.profileButton.label || 'Add Funds'}<small>Add Funds button · Header{c.profileButton.visible ? '' : ' · disabled'}</small></span>
+              <button type="button" className={c.profileButton.visible ? 'cz-disable-btn' : 'cz-enable-btn'}
+                onClick={e => { e.stopPropagation(); apply(d => { d.c.profileButton.visible = !d.c.profileButton.visible; }); }}>
+                {c.profileButton.visible ? 'Disable' : 'Enable'}</button>
+            </div>
+            <div className="cz-layer" onClick={() => { setPage('deposit'); }}>
+              <span className="cz-layer__label">Amount presets<small>{(c.depositPresets || []).filter(x => x.visible).map(x => x.label || x.amount).join(' · ') || 'all disabled'} · tap Deposit Amount block in phone to edit</small></span>
+            </div>
+            {CONTROL_DEFS.map(def => {
+              const ctl = c.controls?.[def.id];
+              const visible = !ctl || ctl.visible !== false;
+              return (
+                <div key={def.id} className={`cz-layer ${selection?.kind === 'element' && selection.id === `control:${def.id}` ? 'cz-layer--active' : ''}`}
+                  onClick={() => { setPage(def.page); setSelection({ kind: 'element', id: `control:${def.id}` }); }}>
+                  <span className="cz-layer__label">{ctl?.label || def.label}<small>{PAGE_LABELS[def.page]}{visible ? '' : ' · disabled'}</small></span>
+                  <button type="button" className={visible ? 'cz-disable-btn' : 'cz-enable-btn'}
+                    onClick={e => { e.stopPropagation(); apply(d => { if (d.c.controls[def.id]) d.c.controls[def.id].visible = !visible; }); }}>
+                    {visible ? 'Disable' : 'Enable'}</button>
+                </div>
+              );
+            })}
+            <p className="cz-hint">Bell, search, socials and bottom tabs: tap them in the phone or use their lists above. Theme in More always stays on so customers can switch Light/Black.</p>
+          </details>
+
           <LegacyPanels draft={draft} apply={apply} />
         </aside>
       </div>
@@ -1175,7 +1210,7 @@ export function CustomizationPage() {
 // the draft, and Publish saves it per reseller + theme variant.
 // Backend/client normalization keeps visible:false, so nothing here
 // resurrects on reload. Only custom blocks/icons can be removed for good.
-type DisabledKind = 'block' | 'social' | 'tab' | 'header' | 'feature';
+type DisabledKind = 'block' | 'social' | 'tab' | 'header' | 'feature' | 'button';
 interface DisabledItem {
   key: string; kind: DisabledKind; name: string; meta: string;
   icon?: React.ReactNode; page?: PageId; selection?: Selection;
@@ -1255,6 +1290,21 @@ function collectDisabledItems(c: Draft['c']): DisabledItem[] {
     if (!f.off) continue;
     items.push({ key: `feature:${f.key}`, kind: 'feature', name: f.name, meta: 'Feature switch', enable: f.enable });
   }
+  // Every inner button + amount preset disabled by admin.
+  for (const def of CONTROL_DEFS) {
+    if (c.controls?.[def.id] && c.controls[def.id].visible === false) {
+      items.push({ key: `control:${def.id}`, kind: 'button', name: def.label,
+        meta: `Button · ${PAGE_LABELS[def.page]}`, page: def.page,
+        selection: { kind: 'element', id: `control:${def.id}` },
+        enable: d => { if (d.c.controls[def.id]) d.c.controls[def.id].visible = true; } });
+    }
+  }
+  for (const preset of c.depositPresets || []) {
+    if (!preset.visible) items.push({ key: `preset:${preset.id}`, kind: 'button',
+      name: `Amount preset ${preset.label || preset.amount + ' ETB'}`, meta: 'Button · Deposit',
+      page: 'deposit',
+      enable: d => { const x = d.c.depositPresets.find(y => y.id === preset.id); if (x) x.visible = true; } });
+  }
 
   return items;
 }
@@ -1289,6 +1339,7 @@ function DisabledPanel({ draft, apply, onOpen }: {
           <option value="tab">Tabs</option>
           <option value="header">Header</option>
           <option value="feature">Features</option>
+          <option value="button">Buttons</option>
         </select>
       </div>
       {shown.map(i => (
@@ -1419,6 +1470,10 @@ function BlockInspector({ block, page, patch, onDuplicate, onRemove, onMove, his
     <div className="cz-inspector">
       <h3 className="cz-panel__title">Block: {block.label}</h3>
       <p className="cz-hint">{PAGE_LABELS[page]} · {block.type}{custom ? ' · custom (can repeat)' : ''}</p>
+      {custom && (
+        <ImageField label={block.type === 'photo' ? 'Photo' : 'Button/block photo'} value={block.imageUrl || ''}
+          onChange={v => patch(b => { b.imageUrl = v; }, `img-${block.id}`)} />
+      )}
       {block.type === 'theme' && (
         <div className="cz-warning">Theme is always visible to customers in Black and Light, so they can choose Auto Telegram / Light / Black. It cannot be disabled.</div>
       )}
@@ -1471,6 +1526,10 @@ function BlockInspector({ block, page, patch, onDuplicate, onRemove, onMove, his
         onChange={v => patch(b => { b.margin = v; }, `m-${block.id}`)} />
       <SliderField label="Corner radius" value={block.radius} min={0} max={40} unit="px"
         onChange={v => patch(b => { b.radius = v; }, `r-${block.id}`)} />
+      {custom && (
+        <ImageField label={block.type === 'photo' ? 'Photo' : 'Button/block photo'} value={block.imageUrl || ''}
+          onChange={v => patch(b => { b.imageUrl = v; }, `img-${block.id}`)} />
+      )}
       {page === 'history' && ['orders', 'search', 'filters'].includes(block.type) && (
         <>
           <h4 className="cz-subhead">History colors (empty = theme)</h4>
@@ -1716,6 +1775,147 @@ function MiniColor({ label, value, onChange }: { label: string; value: string; o
   );
 }
 
+
+// ─── Photo upload (https URL or compressed file -> data URL) ────
+function ImageField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const [err, setErr] = useState('');
+  const upload = (file: File) => {
+    setErr('');
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      for (const [max, q] of [[1000, 0.82], [720, 0.75], [480, 0.68]] as const) {
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) break;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const data = canvas.toDataURL('image/jpeg', q);
+        if (data.length <= 450000) { onChange(data); return; }
+      }
+      setErr('Photo too large after compression. Use a smaller photo or an https image link.');
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); setErr('Could not read that photo file.'); };
+    img.src = url;
+  };
+  return (
+    <div className="cz-image-field">
+      <b>{label}</b>
+      {value ? <img src={value} alt="" style={{ width: '100%', maxHeight: 140, objectFit: 'cover', borderRadius: 10, display: 'block', margin: '6px 0' }} /> : null}
+      <input className="form-input" aria-label={`${label} https link`} placeholder="https:// image link (optional)"
+        value={value.startsWith('data:') ? '' : value} onChange={e => onChange(e.target.value)} />
+      <div className="cz-inline__row" style={{ marginTop: 6 }}>
+        <label className="btn btn--secondary btn--sm" style={{ cursor: 'pointer' }}>
+          📷 Upload photo
+          <input type="file" accept="image/*" hidden aria-label={`Upload ${label}`}
+            onChange={e => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ''; }} />
+        </label>
+        {value && <button type="button" className="btn btn--secondary btn--sm" onClick={() => onChange('')}>Remove photo</button>}
+      </div>
+      {err && <p className="cz-hint" style={{ color: '#ef4444' }}>{err}</p>}
+    </div>
+  );
+}
+
+const CONTROL_ICONS = ['', 'star', 'wallet', 'gift', 'plus', 'check', 'heart', 'bolt', 'chat', 'phone', 'globe', 'home', 'user', 'card', 'clock', 'menu', 'grid', 'settings', 'help', 'share', 'copy', 'refresh', 'search', 'bell', 'none'];
+
+function ControlEditor({ draft, id, actions, onClose }: {
+  draft: Draft; id: string; actions: InlineActions; onClose: () => void;
+}) {
+  const def = CONTROL_DEFS.find(d => d.id === id);
+  const ctl = draft.c.controls?.[id];
+  if (!def || !ctl) return null;
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+  const patch = (fn: (x: typeof ctl) => void, key?: string) =>
+    actions.apply(d => { if (d.c.controls[id]) fn(d.c.controls[id]); }, key);
+  return (
+    <div className="cz-inline cz-inline--sheet" onClick={stop} onPointerDown={stop}>
+      <div className="cz-inline__head"><b>{def.label} · {PAGE_LABELS[def.page]}</b>
+        <span><button type="button" title="Close editor" onClick={onClose}>✕</button></span>
+      </div>
+      <button type="button" className={`btn ${ctl.visible ? 'btn--danger' : 'btn--primary'}`}
+        onClick={() => patch(x => { x.visible = !x.visible; })}>
+        {ctl.visible ? `🚫 Disable ${def.label} (to Disabled list)` : `✅ Enable ${def.label}`}
+      </button>
+      <input className="form-input" aria-label="Button label" value={ctl.label} maxLength={60}
+        placeholder={`Label (empty = ${def.label})`}
+        onChange={e => patch(x => { x.label = e.target.value; }, `ctl-label-${id}`)} />
+      <div className="cz-inline__row">
+        <select className="form-input" aria-label="Button icon" value={ctl.icon}
+          onChange={e => patch(x => { x.icon = e.target.value; })}>
+          {CONTROL_ICONS.map(x => <option key={x || 'default'} value={x}>{x || 'default icon'}</option>)}
+        </select>
+      </div>
+      <ImageField label="Button photo" value={ctl.imageUrl}
+        onChange={v => patch(x => { x.imageUrl = v; }, `ctl-img-${id}`)} />
+      <SliderField label="Font (0 default)" value={ctl.font} min={0} max={28} unit="px"
+        onChange={v => patch(x => { x.font = v; }, `ctl-font-${id}`)} />
+      <SliderField label="Padding (0 default)" value={ctl.padding} min={0} max={32} unit="px"
+        onChange={v => patch(x => { x.padding = v; }, `ctl-pad-${id}`)} />
+      <SliderField label="Shape radius (0 default)" value={ctl.radius} min={0} max={40} unit="px"
+        onChange={v => patch(x => { x.radius = v; }, `ctl-r-${id}`)} />
+      <div className="cz-inline__colors">
+        <MiniColor label="Text" value={ctl.textColor} onChange={v => patch(x => { x.textColor = v; }, `ctl-ct-${id}`)} />
+        <MiniColor label="Background" value={ctl.bgColor} onChange={v => patch(x => { x.bgColor = v; }, `ctl-cb-${id}`)} />
+        <MiniColor label="Border" value={ctl.borderColor} onChange={v => patch(x => { x.borderColor = v; }, `ctl-cbo-${id}`)} />
+      </div>
+      <p className="cz-hint">Preview in the phone updates now. Done saves the draft, Confirm Publish makes it live for customers in Light and Black.</p>
+    </div>
+  );
+}
+
+function PresetsEditor({ draft, actions }: { draft: Draft; actions: InlineActions }) {
+  const presets = draft.c.depositPresets || [];
+  const style = draft.c.depositPresetStyle;
+  const patchList = (fn: (list: typeof presets) => void, key?: string) =>
+    actions.apply(d => fn(d.c.depositPresets), key);
+  return (
+    <div className="cz-inline__special">
+      <b>Amount preset buttons</b>
+      <p className="cz-hint">Customers tap a preset to add that amount. Change amount/label, reorder, disable each one, or add your own (example 100, 250, 500, 1000).</p>
+      {presets.map((preset, i) => (
+        <div key={preset.id} className="cz-inline__row" style={{ alignItems: 'center', opacity: preset.visible ? 1 : 0.55 }}>
+          <input className="form-input" type="number" min={1} max={100000} aria-label="Preset amount ETB"
+            value={preset.amount} style={{ maxWidth: 110 }}
+            onChange={e => patchList(list => { list[i].amount = Math.max(1, Math.min(100000, Number(e.target.value) || 1)); }, `preset-amt-${preset.id}`)} />
+          <input className="form-input" aria-label="Preset label" value={preset.label} maxLength={24}
+            placeholder={`+${preset.amount}`}
+            onChange={e => patchList(list => { list[i].label = e.target.value; }, `preset-label-${preset.id}`)} />
+          <button type="button" title="Move left" onClick={() => patchList(list => { const [x] = list.splice(i, 1); list.splice(Math.max(0, i - 1), 0, x); })}>←</button>
+          <button type="button" title="Move right" onClick={() => patchList(list => { const [x] = list.splice(i, 1); list.splice(Math.min(list.length, i + 1), 0, x); })}>→</button>
+          <button type="button" className={preset.visible ? 'cz-disable-btn' : 'cz-enable-btn'}
+            onClick={() => patchList(list => { list[i].visible = !list[i].visible; })}>
+            {preset.visible ? 'Disable' : 'Enable'}</button>
+          <button type="button" title="Remove preset" onClick={() => patchList(list => { list.splice(i, 1); })}>🗑</button>
+        </div>
+      ))}
+      {presets.length < 12 && (
+        <button type="button" className="btn btn--secondary btn--sm"
+          onClick={() => patchList(list => list.push({ id: `preset-${Math.random().toString(36).slice(2, 9)}`, amount: 250, label: '', visible: true }))}>
+          + Add amount preset</button>
+      )}
+      <b style={{ display: 'block', marginTop: 10 }}>Preset colours</b>
+      <div className="cz-inline__colors">
+        <MiniColor label="Text" value={style.textColor} onChange={v => actions.apply(d => { d.c.depositPresetStyle.textColor = v; }, 'preset-ct')} />
+        <MiniColor label="Background" value={style.bgColor} onChange={v => actions.apply(d => { d.c.depositPresetStyle.bgColor = v; }, 'preset-cb')} />
+        <MiniColor label="Border" value={style.borderColor} onChange={v => actions.apply(d => { d.c.depositPresetStyle.borderColor = v; }, 'preset-cbo')} />
+        <MiniColor label="Selected text" value={style.activeTextColor} onChange={v => actions.apply(d => { d.c.depositPresetStyle.activeTextColor = v; }, 'preset-act')} />
+        <MiniColor label="Selected bg" value={style.activeBgColor} onChange={v => actions.apply(d => { d.c.depositPresetStyle.activeBgColor = v; }, 'preset-acb')} />
+        <MiniColor label="Selected border" value={style.activeBorderColor} onChange={v => actions.apply(d => { d.c.depositPresetStyle.activeBorderColor = v; }, 'preset-acbo')} />
+      </div>
+      <SliderField label="Preset font (0 default)" value={style.font} min={0} max={24} unit="px"
+        onChange={v => actions.apply(d => { d.c.depositPresetStyle.font = v; }, 'preset-font')} />
+      <SliderField label="Preset padding (0 default)" value={style.padding} min={0} max={28} unit="px"
+        onChange={v => actions.apply(d => { d.c.depositPresetStyle.padding = v; }, 'preset-pad')} />
+      <SliderField label="Preset shape radius (0 default)" value={style.radius} min={0} max={40} unit="px"
+        onChange={v => actions.apply(d => { d.c.depositPresetStyle.radius = v; }, 'preset-r')} />
+    </div>
+  );
+}
+
 function InlineToolbar({ draft, page, selection, actions, onClose }: {
   draft: Draft; page: PageId; selection: Selection; actions: InlineActions; onClose: () => void;
 }) {
@@ -1723,6 +1923,9 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
   if (!selection) return null;
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
+  if (selection.kind === 'element' && selection.id.startsWith('control:')) {
+    return <ControlEditor draft={draft} id={selection.id.slice('control:'.length)} actions={actions} onClose={onClose} />;
+  }
   if (selection.kind === 'element') {
     const h = c.header;
     const id = selection.id;
@@ -1884,6 +2087,10 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
         </>)}
 
         {id === 'profileButton' && (<>
+          <button type="button" className={`btn ${c.profileButton.visible ? 'btn--danger' : 'btn--primary'}`}
+            onClick={() => setVisible(!c.profileButton.visible)}>
+            {c.profileButton.visible ? '🚫 Disable Add Funds (hide for customers, to Disabled list)' : '✅ Enable Add Funds'}
+          </button>
           <div className="cz-inline__row">
             <input className="form-input" aria-label="Profile button label" value={c.profileButton.label} maxLength={24}
               onChange={e => actions.apply(d => { d.c.profileButton.label = e.target.value; }, 'pb-label')} />
@@ -1898,6 +2105,8 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
             <input className="form-input" aria-label="Profile button link" value={c.profileButton.url}
               placeholder="https://…" onChange={e => actions.apply(d => { d.c.profileButton.url = e.target.value; }, 'pb-url')} />
           )}
+          <ImageField label="Add Funds photo" value={c.profileButton.imageUrl || ''}
+            onChange={v => actions.apply(d => { d.c.profileButton.imageUrl = v; }, 'pb-img')} />
           <SliderField label="Button font" value={h.profileButtonStyle.font} min={9} max={22} unit="px"
             onChange={v => patchH(x => { x.profileButtonStyle.font = v; }, 'hdr-pb-font')} />
           <SliderField label="Button radius" value={h.profileButtonStyle.radius} min={0} max={32} unit="px"
@@ -1910,6 +2119,10 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
         </>)}
 
         {(id === 'notifications' || id === 'search') && (<>
+          <button type="button" className={`btn ${visible ? 'btn--danger' : 'btn--primary'}`}
+            onClick={() => setVisible(!visible)}>
+            {visible ? `🚫 Disable ${title} (to Disabled list)` : `✅ Enable ${title}`}
+          </button>
           <SliderField label="Icon size" value={h[id].size} min={14} max={40} unit="px"
             onChange={v => patchH(x => { x[id].size = v; }, `hdr-${id}-size`)} />
           <div className="cz-inline__colors">
@@ -2106,15 +2319,17 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
               onChange={e => actions.apply(d => { d.c.profileButton.icon = e.target.value; })}>
               {['plus', 'wallet', 'gift', 'star', 'none'].map(x => <option key={x} value={x}>{x}</option>)}
             </select>
-            <button type="button" className="btn btn--secondary btn--sm"
+            <button type="button" className={`btn btn--sm ${c.profileButton.visible ? 'btn--danger' : 'btn--primary'}`}
               onClick={() => actions.apply(d => { d.c.profileButton.visible = !d.c.profileButton.visible; })}>
-              {c.profileButton.visible ? 'Disable button' : 'Enable button'}
+              {c.profileButton.visible ? '🚫 Disable Add Funds (to Disabled list)' : '✅ Enable Add Funds'}
             </button>
           </div>
           {c.profileButton.action === 'url' && (
             <input className="form-input" aria-label="Profile button link" value={c.profileButton.url} placeholder="https://…"
               onChange={e => actions.apply(d => { d.c.profileButton.url = e.target.value; }, 'pb-url')} />
           )}
+          <ImageField label="Add Funds photo" value={c.profileButton.imageUrl || ''}
+            onChange={v => actions.apply(d => { d.c.profileButton.imageUrl = v; }, 'pb-img')} />
           <p className="cz-hint">Tap profile pic, name, verified sign, balance, Add Funds, bell or search
             inside the phone to edit/move/resize/delete each one.</p>
           <div className="cz-inline__row">
@@ -2128,6 +2343,11 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
             </button>
           </div>
         </div>
+      )}
+      {block.type === 'amount' && <PresetsEditor draft={draft} actions={actions} />}
+      {custom && (
+        <ImageField label={block.type === 'photo' ? 'Photo' : 'Button/block photo'} value={block.imageUrl || ''}
+          onChange={v => patch(b => { b.imageUrl = v; }, `img-${block.id}`)} />
       )}
       {page === 'history' && ['orders', 'search', 'filters'].includes(block.type) && (
         <div className="cz-inline__special">
@@ -2679,7 +2899,9 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
             ...(ps.color ? { color: ps.color } : {}),
             ...(ps.borderColor ? { borderColor: ps.borderColor } : {}),
             ...(ps.bgColor ? { background: ps.bgColor } : {}) }}>
-          {{ wallet: '💳 ', gift: '🎁 ', star: '★ ' }[c.profileButton.icon as string] || ''}
+          {c.profileButton.imageUrl
+            ? <img src={c.profileButton.imageUrl} alt="" style={{ width: 16, height: 16, borderRadius: 4, objectFit: 'cover', verticalAlign: -3, marginRight: 4 }} />
+            : ({ wallet: '💳 ', gift: '🎁 ', star: '★ ' }[c.profileButton.icon as string] || '')}
           <EditableText value={c.profileButton.label}
             onCommit={v => actions.apply(d => { d.c.profileButton.label = v.slice(0, 24) || d.c.profileButton.label; })} />
         </button>
@@ -2896,9 +3118,22 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
       return (
         <div className="history-filter-row">
           <div className="filter-row">
-            {(c.historyTemplate === 'original-panel' ? ['All', 'Pending', 'Processing', 'Completed'] : ['All', 'Pending', 'In progress', 'Completed', 'Partial', 'Cancelled']).map((f, i) => (
-              <button type="button" key={f} className={`filter-pill${i === 0 ? ' filter-pill--active' : ''}`}>{f}</button>
-            ))}
+            {(c.historyTemplate === 'original-panel'
+              ? [['historyFilterAll','All'],['historyFilterPending','Pending'],['historyFilterProcessing','Processing'],['historyFilterCompleted','Completed']]
+              : [['historyFilterAll','All'],['historyFilterPending','Pending'],['historyFilterProcessing','In progress'],['historyFilterCompleted','Completed'],['historyFilterPartial','Partial'],['historyFilterCancelled','Cancelled']]
+            ).filter(([id]) => c.controls?.[id]?.visible !== false).map(([id, f], i) => {
+              const ctl = c.controls?.[id];
+              return (
+              <button type="button" key={id} title="Tap to edit this filter button"
+                className={`filter-pill${i === 0 ? ' filter-pill--active' : ''}`}
+                style={{ color: ctl?.textColor || undefined, background: ctl?.bgColor || undefined,
+                  borderColor: ctl?.borderColor || undefined, borderRadius: ctl?.radius || undefined,
+                  fontSize: ctl?.font || undefined, padding: ctl?.padding ? `${ctl.padding}px` : undefined }}
+                onClick={e => { e.stopPropagation(); actions.onSelectElement?.(`control:${id}`); }}>
+                {ctl?.imageUrl ? <img src={ctl.imageUrl} alt="" style={{ width: 14, height: 14, borderRadius: 3, objectFit: 'cover', verticalAlign: -2, marginRight: 3 }} /> : null}
+                {ctl?.label || f}</button>
+              );
+            })}
           </div>
         </div>
       );
@@ -2973,15 +3208,33 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
       return (
         <>
           <div className="primora-section-header"><EditableText value={b.label || 'AMOUNT TO ADD'} onCommit={editLabel} /></div>
-          <div className="deposit-input-group">
+          {c.controls?.depositAmountInput?.visible !== false && (
+          <div className="deposit-input-group" title="Tap to edit amount input"
+            onClick={e => { e.stopPropagation(); actions.onSelectElement?.('control:depositAmountInput'); }}>
             <span className="deposit-input-group__prefix">ETB</span>
-            <div className="deposit-input-group__input">500</div>
-          </div>
+            <div className="deposit-input-group__input">{c.controls?.depositAmountInput?.label || '500'}</div>
+          </div>)}
           <div className="preset-grid">
-            {['100', '250', '500', '1000'].map(a => (
-              <button type="button" key={a} className={`preset-btn${a === '500' ? ' preset-btn--active' : ''}`}>{a}</button>
-            ))}
+            {(c.depositPresets || []).filter(x => x.visible).map(preset => {
+              const ps = c.depositPresetStyle;
+              const active = preset.amount === 500;
+              return (
+                <button type="button" key={preset.id} title="Tap to edit amount presets"
+                  className={`preset-btn${active ? ' preset-btn--active' : ''}`}
+                  style={{
+                    color: active ? ps.activeTextColor || undefined : ps.textColor || undefined,
+                    background: active ? ps.activeBgColor || undefined : ps.bgColor || undefined,
+                    borderColor: active ? ps.activeBorderColor || undefined : ps.borderColor || undefined,
+                    borderRadius: ps.radius || undefined, fontSize: ps.font || undefined,
+                    padding: ps.padding ? `${ps.padding}px` : undefined,
+                  }}
+                  onClick={e => { e.stopPropagation(); actions.onSelectElement?.('control:depositAmountInput'); }}>
+                  {preset.label || (preset.amount >= 1000 && preset.amount % 1000 === 0 ? `+${preset.amount / 1000}k` : `+${preset.amount}`)}
+                </button>
+              );
+            })}
           </div>
+          {!(c.depositPresets || []).some(x => x.visible) && <p className="cz-hint">All amount presets disabled. Enable in Disabled list or Amount block editor.</p>}
         </>
       );
     case 'methods':
@@ -2992,13 +3245,21 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
           <div className="deposit-secured"><span className="deposit-secured__lock">🔒</span> Secured by Chapa</div>
         </>
       );
-    case 'depositButton':
+    case 'depositButton': {
+      const ctl = c.controls?.depositPayButton;
+      if (ctl?.visible === false) return <p className="cz-hint" style={{ margin: '0 16px' }}>Deposit/Pay button disabled. Enable in Disabled list.</p>;
       return (
-        <button type="button" className="deposit-submit" style={{ background: b.colors.bg || secondary,
-          color: b.colors.text || readableTextOn(b.colors.bg || secondary) }}>
-          <EditableText value={b.text || (b.label === 'Deposit button' ? 'Deposit 500 ETB' : b.label)} onCommit={editText} />
+        <button type="button" className="deposit-submit" title="Tap to edit Deposit/Pay button"
+          style={{ background: ctl?.bgColor || b.colors.bg || secondary,
+            color: ctl?.textColor || b.colors.text || readableTextOn(ctl?.bgColor || b.colors.bg || secondary),
+            borderColor: ctl?.borderColor || undefined, borderRadius: ctl?.radius || undefined,
+            fontSize: ctl?.font || undefined, padding: ctl?.padding ? `${ctl.padding}px` : undefined }}
+          onClick={e => { e.stopPropagation(); actions.onSelectElement?.('control:depositPayButton'); }}>
+          {ctl?.imageUrl && <img src={ctl.imageUrl} alt="" style={{ width: 18, height: 18, borderRadius: 4, objectFit: 'cover', verticalAlign: -4, marginRight: 6 }} />}
+          {ctl?.label || b.text || (b.label === 'Deposit button' ? 'Deposit 500 ETB' : b.label)}
         </button>
       );
+    }
     case 'depositStatus':
       return <Row title={b.label} sub="Last deposit completed · 500.00 ETB" right="✓" onTitle={editLabel} />;
     case 'depositHistory':
@@ -3118,6 +3379,20 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
             <EditableText multiline value={b.text || ''} onCommit={editText} /></div>
         </div>
       );
+    case 'photo':
+      return (
+        <figure style={{ margin: '0 16px', textAlign: b.align }}>
+          {b.imageUrl
+            ? <img src={b.imageUrl} alt={b.label || 'Photo'} style={{ width: '100%', display: 'block',
+                height: b.height || undefined, maxHeight: b.height || 420, objectFit: 'cover',
+                borderRadius: b.radius || 16, border: b.colors.border ? `1px solid ${b.colors.border}` : undefined,
+                background: b.colors.bg || undefined }} />
+            : <div style={{ padding: 36, borderRadius: b.radius || 16, background: 'var(--page-card)',
+                color: 'var(--page-card-muted)', textAlign: 'center' }}>🖼 Photo<br /><small>Tap block, then Upload photo or paste https link</small></div>}
+          {(b.label || b.text) && <figcaption style={{ marginTop: 8, fontSize: 13, color: b.colors.text || 'var(--page-text)' }}>
+            <EditableText multiline value={b.text || b.label} onCommit={editText} /></figcaption>}
+        </figure>
+      );
     case 'button':
       return (
         <button type="button" style={{ margin: '0 16px', width: 'calc(100% - 32px)', display: 'block',
@@ -3125,6 +3400,7 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
           background: b.colors.bg || b.colors.accent || secondary,
           color: b.colors.text || readableTextOn(b.colors.bg || b.colors.accent || secondary),
           fontSize: 15, fontWeight: 700 }}>
+          {b.imageUrl && <img src={b.imageUrl} alt="" style={{ width: 18, height: 18, borderRadius: 4, objectFit: 'cover', verticalAlign: -4, marginRight: 6 }} />}
           <EditableText value={b.text || b.label} onCommit={editText} />
         </button>
       );
@@ -3133,6 +3409,7 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
         <div style={{ margin: '0 16px', padding: '16px', borderRadius: b.radius || 16,
           background: b.colors.bg || `linear-gradient(135deg, ${primary}, ${secondary})`,
           color: b.colors.text || readableTextOn(primary), fontWeight: 900, textAlign: 'center' }}>
+          {b.imageUrl && <img src={b.imageUrl} alt="" style={{ width: '100%', maxHeight: 180, objectFit: 'cover', borderRadius: 10, display: 'block', marginBottom: 8 }} />}
           <EditableText multiline value={b.text || b.label} onCommit={editText} />
         </div>
       );
