@@ -21,7 +21,7 @@ export const SHAPE_KINDS = ['circle','hexagon','square','rounded','pill','diamon
 export type ShapeKind = typeof SHAPE_KINDS[number];
 export interface ShapeCustom { social: ShapeKind; header: ShapeKind; tab: ShapeKind; button: ShapeKind; card: ShapeKind }
 export const DEFAULT_SHAPES: ShapeCustom = { social:'circle', header:'circle', tab:'pill', button:'pill', card:'rounded' };
-export const HISTORY_TEMPLATES = ['table','classic','cards','compact','timeline','chips','grouped','grid','minimal','detailed'] as const;
+export const HISTORY_TEMPLATES = ['table','original-panel','classic','cards','compact','timeline','chips','grouped','grid','minimal','detailed'] as const;
 export type HistoryTemplate = typeof HISTORY_TEMPLATES[number];
 export function normalizeShapes(raw:any, base:ShapeCustom=DEFAULT_SHAPES):ShapeCustom {
   const pick=(v:any,fb:ShapeKind)=>SHAPE_KINDS.includes(v)?v:fb;
@@ -30,6 +30,62 @@ export function normalizeShapes(raw:any, base:ShapeCustom=DEFAULT_SHAPES):ShapeC
 }
 export function normalizeHistoryTemplate(raw:any,base:HistoryTemplate='table'):HistoryTemplate {
   return HISTORY_TEMPLATES.includes(raw)?raw:base;
+}
+
+export interface HistoryColors {
+  cardBg: string; headerBg: string; headerText: string; rowText: string; mutedText: string;
+  orderId: string; service: string; qty: string; charge: string;
+  statusCancelled: string; statusProcessing: string; statusCompleted: string;
+  statusPartial: string; statusPending: string; border: string;
+  searchBg: string; searchText: string; searchBorder: string; searchFocus: string;
+  filterActiveBg: string; filterActiveText: string;
+}
+// Empty string = follow theme brand/page colours. Explicit admin colours
+// are canonical: shared by Light/Black, only surface contrast transforms.
+export const DEFAULT_HISTORY_COLORS: HistoryColors = {
+  cardBg:'', headerBg:'', headerText:'', rowText:'', mutedText:'', orderId:'',
+  service:'', qty:'', charge:'', statusCancelled:'', statusProcessing:'',
+  statusCompleted:'', statusPartial:'', statusPending:'', border:'',
+  searchBg:'', searchText:'', searchBorder:'', searchFocus:'',
+  filterActiveBg:'', filterActiveText:'',
+};
+export const HISTORY_COLOR_KEYS = Object.keys(DEFAULT_HISTORY_COLORS) as (keyof HistoryColors)[];
+const histColor = (v:any):string => {
+  const s=String(v||'').trim().toLowerCase();
+  return /^#([0-9a-f]{3}|[0-9a-f]{6})$/.test(s) || s==='transparent' ? s : '';
+};
+export function normalizeHistoryColors(raw:any, base:HistoryColors=DEFAULT_HISTORY_COLORS):HistoryColors {
+  const r=raw&&typeof raw==='object'?raw:{};
+  const out={...DEFAULT_HISTORY_COLORS};
+  for (const k of HISTORY_COLOR_KEYS) out[k]=histColor(r[k] ?? base[k]);
+  return out;
+}
+export function historyColorCssVars(colors:HistoryColors|undefined, primary:string, secondary:string):Record<string,string> {
+  const c=normalizeHistoryColors(colors);
+  const p=histColor(primary)||'#ffd700', s=histColor(secondary)||'#00f5d4';
+  return {
+    '--history-card-bg': c.cardBg||'var(--page-card,#101827)',
+    '--history-header-bg': c.headerBg||`color-mix(in srgb, ${s} 16%, var(--page-card,#101827))`,
+    '--history-header-text': c.headerText||'var(--page-card-text,#fff)',
+    '--history-row-text': c.rowText||'var(--page-card-text,#fff)',
+    '--history-muted-text': c.mutedText||'var(--page-card-muted,#94a3b8)',
+    '--history-order-id': c.orderId||p,
+    '--history-service': c.service||c.rowText||'var(--page-card-text,#fff)',
+    '--history-qty': c.qty||c.rowText||'var(--page-card-text,#fff)',
+    '--history-charge': c.charge||p,
+    '--history-status-cancelled': c.statusCancelled||'#ff4757',
+    '--history-status-processing': c.statusProcessing||s,
+    '--history-status-completed': c.statusCompleted||s,
+    '--history-status-partial': c.statusPartial||p,
+    '--history-status-pending': c.statusPending||p,
+    '--history-border': c.border||'var(--page-border,rgba(255,255,255,.1))',
+    '--history-search-bg': c.searchBg||c.cardBg||'var(--page-card,#101827)',
+    '--history-search-text': c.searchText||c.rowText||'var(--page-card-text,#fff)',
+    '--history-search-border': c.searchBorder||c.border||'var(--page-border,rgba(255,255,255,.1))',
+    '--history-search-focus': c.searchFocus||s,
+    '--history-filter-active-bg': c.filterActiveBg||p,
+    '--history-filter-active-text': c.filterActiveText||'#111827',
+  };
 }
 const SHAPE_CSS:Record<ShapeKind,{radius:string;clip:string}> = {
   circle:{radius:'50%',clip:'none'}, hexagon:{radius:'0',clip:'polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)'},
@@ -109,6 +165,7 @@ export interface AppCustomization {
   invite: { enabled: boolean; label: string; rewardText: string };
   shapes: ShapeCustom;
   historyTemplate: HistoryTemplate;
+  historyColors: HistoryColors;
   features: Record<string, boolean>;
   layout: AppLayout;
 }
@@ -250,6 +307,7 @@ export const DEFAULT_CUSTOMIZATION: AppCustomization = {
   invite: { enabled: true, label: 'Invite Friends', rewardText: '' },
   shapes: { ...DEFAULT_SHAPES },
   historyTemplate: 'table',
+  historyColors: { ...DEFAULT_HISTORY_COLORS },
   features: {
     verifyPhone: true, search: true, notifications: true, categories: true,
     topServices: true, historyFilters: true, deposit: true, withdraw: true,
@@ -474,6 +532,7 @@ function normalizeCustomizationCore(input: any): AppCustomization {
     header: normalizeHeader(input.header),
     shapes: normalizeShapes(input.shapes),
     historyTemplate: normalizeHistoryTemplate(input.historyTemplate),
+    historyColors: normalizeHistoryColors(input.historyColors),
     invite: { ...d.invite, ...(input.invite || {}) },
     features: { ...d.features, ...(input.features || {}) },
   };
@@ -637,7 +696,7 @@ function colorFingerprint(c: any): string {
   return JSON.stringify([
     c.socials.map((x: any) => [x.textColor, x.iconColor, x.bgColor]),
     c.tabs.map((x: any) => [x.textColor, x.bgColor, x.activeColor, x.iconColor]),
-    c.header, Object.values(c.layout.pageStyles).map((s: any) => [s.bg, s.text]),
+    c.header, c.historyColors, Object.values(c.layout.pageStyles).map((s: any) => [s.bg, s.text]),
     Object.values(c.layout.pages).flatMap((blocks: any) => blocks.map((b: any) => b.colors)),
   ]).toLowerCase();
 }
@@ -692,6 +751,24 @@ export function transformVariantForMode(source: any, sourceMode: ThemeMode, targ
       const bg = surfaceForMode(x.bgColor, targetMode, 'card');
       return { ...x, bgColor: bg, color: foregroundForMode(x.color, bg || pageBg, targetMode, 3) };
     });
+
+    // Explicit History colours: surfaces transform, text/status hues keep
+    // identity with contrast correction. Empty stays empty (theme-driven).
+    if (c.historyColors) {
+      const hc=c.historyColors;
+      hc.cardBg=surfaceForMode(hc.cardBg,targetMode,'card');
+      hc.headerBg=surfaceForMode(hc.headerBg,targetMode,'card');
+      hc.searchBg=surfaceForMode(hc.searchBg,targetMode,'card');
+      hc.border=surfaceForMode(hc.border,targetMode,'border');
+      hc.searchBorder=surfaceForMode(hc.searchBorder,targetMode,'border');
+      const against=hc.cardBg||pageBg;
+      for (const k of ['headerText','rowText','mutedText','service','qty','searchText'] as const)
+        hc[k]=foregroundForMode(hc[k],against,targetMode);
+      for (const k of ['orderId','charge','statusCancelled','statusProcessing','statusCompleted','statusPartial','statusPending','searchFocus'] as const)
+        hc[k]=foregroundForMode(hc[k],against,targetMode,3);
+      hc.filterActiveBg=surfaceForMode(hc.filterActiveBg,targetMode,'card');
+      if (hc.filterActiveText) hc.filterActiveText=foregroundForMode(hc.filterActiveText,hc.filterActiveBg||against,targetMode);
+    }
   }
   return fillVariantDefaults({ ...c, brandPrimaryColor: primary, brandSecondaryColor: secondary }, targetMode);
 }

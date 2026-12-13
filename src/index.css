@@ -1890,3 +1890,7 @@ a {
 }
 .cz-customer .history-table-new { min-width: 0; width: 100%; }
 .cz-customer .history-table-wrapper, .cz-customer .history-table-container { max-width: calc(100% - 32px); overflow-x: auto; }
+.cz-history-mini.history-variant--original-panel{gap:0;border:1px solid var(--border-color,rgba(255,255,255,.12));border-radius:8px;overflow:hidden}
+.cz-history-mini.history-variant--original-panel span{border:0;border-bottom:1px solid var(--border-color,rgba(255,255,255,.12));border-radius:0;padding:7px 9px}
+.cz-history-mini.history-variant--original-panel span:last-child{border-bottom:0}
+.cz-history-mini.history-variant--original-panel em{font-size:9px;text-transform:uppercase;letter-spacing:.04em}

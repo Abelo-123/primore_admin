@@ -1099,3 +1099,50 @@
 .cz-customer .platform-card{height:auto!important;min-height:0!important;overflow:visible!important}
 .cz-customer .platform-card__icon-wrapper{width:56px!important;height:56px!important;flex:0 0 56px!important}
 .cz-customer .platform-card__label{line-height:1.25!important;overflow:visible!important}
+
+/* History colours: admin explicit or theme brand/page derived. */
+.cz-customer .history-table-wrapper,.cz-customer .history-card{background:var(--history-card-bg)!important;color:var(--history-row-text)!important;border:1px solid var(--history-border)!important}
+.cz-customer .history-variant--minimal .history-card{background:transparent!important;border:0!important;border-bottom:1px solid var(--history-border)!important}
+.cz-customer .history-table-new th,.cz-customer .history-table__header{background:var(--history-header-bg)!important;color:var(--history-header-text)!important;border-bottom:1px solid var(--history-border)!important}
+.cz-customer .history-table-new td,.cz-customer .history-table__row{color:var(--history-row-text)!important;border-bottom:1px solid var(--history-border)!important}
+.cz-customer .order-id-text,.cz-customer .history-card__id,.cz-customer .history-table__order-id{color:var(--history-order-id)!important}
+.cz-customer .service-name-text,.cz-customer .history-card__service,.cz-customer .history-table__service-name{color:var(--history-service)!important}
+.cz-customer .service-link-text,.cz-customer .history-table__link{color:var(--history-service)!important;opacity:.85}
+.cz-customer .col-qty,.cz-customer .history-qty{color:var(--history-qty)!important;font-weight:700}
+.cz-customer .charge-amount,.cz-customer .charge-currency,.cz-customer .history-card__charge{color:var(--history-charge)!important}
+.cz-customer .history-card__meta,.cz-customer .col-date,.cz-customer .empty-state{color:var(--history-muted-text)!important}
+.cz-customer .history-group-title{color:var(--history-header-text)!important}
+.cz-customer .status-cancelled,.cz-customer .history-table__status--cancelled{color:var(--history-status-cancelled)!important;background:color-mix(in srgb,var(--history-status-cancelled) 16%,transparent)!important}
+.cz-customer .status-processing,.cz-customer .history-table__status--processing{color:var(--history-status-processing)!important;background:color-mix(in srgb,var(--history-status-processing) 16%,transparent)!important}
+.cz-customer .status-completed,.cz-customer .history-table__status--completed{color:var(--history-status-completed)!important;background:color-mix(in srgb,var(--history-status-completed) 16%,transparent)!important}
+.cz-customer .status-partial,.cz-customer .history-table__status--partial{color:var(--history-status-partial)!important;background:color-mix(in srgb,var(--history-status-partial) 16%,transparent)!important}
+.cz-customer .status-pending,.cz-customer .history-table__status--pending{color:var(--history-status-pending)!important;background:color-mix(in srgb,var(--history-status-pending) 16%,transparent)!important}
+.cz-customer .history-search,.cz-customer .history-search-wrap input,.cz-customer .history-page input[type='text']{background:var(--history-search-bg)!important;color:var(--history-search-text)!important;border:1px solid var(--history-search-border)!important}
+.cz-customer .history-search:focus,.cz-customer .history-search-wrap input:focus{border-color:var(--history-search-focus)!important;box-shadow:0 0 0 3px color-mix(in srgb,var(--history-search-focus) 18%,transparent)!important;outline:none}
+.cz-customer .history-search::placeholder,.cz-customer .history-search-wrap input::placeholder{color:var(--history-muted-text)!important;opacity:1}
+.cz-customer .history-variant--timeline .history-list{border-left-color:var(--history-status-processing)!important}
+.cz-customer .history-variant--timeline .history-card:before{background:var(--history-status-processing)!important}
+.cz-customer .cancel-btn{color:var(--history-status-cancelled)!important;border-color:color-mix(in srgb,var(--history-status-cancelled) 45%,transparent)!important}
+
+/* Original Panel History simulation: exact customer compact panel table. */
+.cz-customer .history-variant--original-panel{overflow-x:auto;margin:0 16px;border-radius:12px!important;-webkit-overflow-scrolling:touch}
+.cz-customer .history-table-original{width:100%;min-width:750px;border-collapse:collapse}
+.cz-customer .history-table-original th{padding:14px 16px;text-align:left;font-size:11px;font-weight:600;white-space:nowrap;text-transform:uppercase}
+.cz-customer .history-table-original td{padding:14px 16px;vertical-align:middle}
+.cz-customer .history-table-original tr:last-child td{border-bottom:none!important}
+.cz-customer .history-table-original .history-original-id{display:flex;flex-direction:column;gap:4px;background:color-mix(in srgb,var(--history-order-id) 5%,transparent);border-radius:8px}
+.cz-customer .history-table-original .order-id-text{display:flex;align-items:center;gap:4px;font-size:12px;font-weight:600;white-space:nowrap}
+.cz-customer .history-table-original .status-badge{display:inline-block;width:fit-content;padding:3px 6px;border-radius:4px;font-size:10px;font-weight:700;letter-spacing:.05em}
+.cz-customer .history-table-original .col-service{max-width:200px}
+.cz-customer .history-table-original .service-name-text{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cz-customer .history-table-original .service-link-text{font-size:12px;margin-top:2px}
+.cz-customer .history-original-fields{margin-top:6px;display:flex;flex-direction:column;gap:4px}
+.cz-customer .history-original-fields>div{font-size:11px;background:color-mix(in srgb,var(--history-row-text) 8%,transparent);padding:4px 8px;border-radius:6px;color:var(--history-muted-text);white-space:pre-wrap;word-break:break-word}
+.cz-customer .history-original-fields strong{color:var(--history-row-text);text-transform:capitalize}
+.cz-customer .history-table-original .col-center{text-align:center;font-size:13px;font-weight:500}
+.cz-customer .history-table-original .col-charge{text-align:center}
+.cz-customer .history-table-original .charge-amount{font-size:13px;font-weight:600}
+.cz-customer .history-table-original .charge-currency{font-size:11px;margin-top:2px}
+.cz-customer .history-table-original .col-date{font-size:12px;white-space:nowrap}
+.cz-customer .history-table-original .col-action{text-align:center}
+.cz-customer .history-table-original .cancel-btn{background:color-mix(in srgb,var(--history-status-cancelled) 15%,transparent);border:none;padding:6px 12px;border-radius:6px!important;clip-path:none!important;font-size:11px;font-weight:700;text-transform:uppercase;cursor:pointer}

@@ -288,6 +288,7 @@ export const SHAPE_TEMPLATES: ShapeTemplate[] = [
 export interface HistoryTemplateMeta { id:HistoryTemplate; name:string; description:string }
 export const HISTORY_TEMPLATE_GALLERY: HistoryTemplateMeta[] = [
   {id:'table',name:'Classic Table',description:'Full order table with qty, start, remains, charge, date.'},
+  {id:'original-panel',name:'Original Panel',description:'Old panel table: copyable ID and status, service/link, qty, start, remains, charge, date/time, action.'},
   {id:'classic',name:'Classic List',description:'Clean full-width order rows.'},
   {id:'cards',name:'Order Cards',description:'Separate card for every order.'},
   {id:'compact',name:'Compact Rows',description:'Dense rows, many orders on one screen.'},
