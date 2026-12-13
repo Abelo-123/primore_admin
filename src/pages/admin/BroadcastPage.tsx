@@ -89,6 +89,33 @@ function buttonError(text: string, url: string): string {
   return '';
 }
 
+
+const BROADCAST_VARIABLES = [
+  { token: '{name}', label: 'Name' },
+  { token: '{first_name}', label: 'First name' },
+  { token: '{username}', label: 'Username' },
+  { token: '{balance}', label: 'Balance' },
+] as const;
+
+function renderBroadcastVariables(
+  text: string,
+  person: { first_name?: string | null; last_name?: string | null; username?: string | null; balance?: number | null },
+): string {
+  const first = String(person.first_name || '').trim();
+  const last = String(person.last_name || '').trim();
+  const username = String(person.username || '').trim().replace(/^@+/, '');
+  const full = `${first} ${last}`.trim() || username || 'friend';
+  const values: Record<string, string> = {
+    name: full,
+    first_name: first || full,
+    last_name: last,
+    username: username ? `@${username}` : '',
+    balance: `${Number(person.balance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`,
+  };
+  return String(text || '').replace(/\{(name|first_name|last_name|username|balance)\}/g,
+    (_match, key: string) => values[key] ?? _match);
+}
+
 export function BroadcastPage() {
   const { showToast } = useAdmin();
   const [broadcasts, setBroadcasts] = useState<AdminBroadcast[]>([]);
@@ -116,6 +143,9 @@ export function BroadcastPage() {
   const [recipientError, setRecipientError] = useState('');
   const [recipient, setRecipient] = useState<AdminUser | null>(null);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const messageRef = useRef<HTMLTextAreaElement | null>(null);
+  const btnTextRef = useRef<HTMLInputElement | null>(null);
+  const [variableTarget, setVariableTarget] = useState<'message' | 'button'>('message');
 
   // Dry-run preview
   const [preview, setPreview] = useState<BroadcastPreview | null>(null);
@@ -209,6 +239,39 @@ export function BroadcastPage() {
         ? 'Pick the single recipient first.'
         : composeBtnError || scheduleError;
 
+  const previewCount = preview
+    ? Number(preview.count ?? preview.recipient_count ?? preview.total ?? NaN)
+    : NaN;
+  const previewSample = preview?.sample_recipients || preview?.sample || preview?.recipients || [];
+
+  const previewPerson = audience === 'single' && recipient
+    ? recipient
+    : previewSample[0]
+      ? previewSample[0]
+      : { first_name: 'Abel', last_name: '', username: 'Paxyo', balance: 973.63 };
+  const previewPersonLabel = audience === 'single' && recipient
+    ? `${recipient.first_name || 'User'}${recipient.username ? ` (@${String(recipient.username).replace(/^@+/, '')})` : ''}`
+    : previewSample[0]
+      ? `${previewSample[0].first_name || 'User'} (first recipient example)`
+      : 'Abel @Paxyo (example)';
+  const renderedPreviewMessage = renderBroadcastVariables(message, previewPerson);
+  const renderedPreviewButton = renderBroadcastVariables(btnText, previewPerson);
+
+  function insertVariable(token: string) {
+    const isButton = variableTarget === 'button';
+    const el = isButton ? btnTextRef.current : messageRef.current;
+    const current = isButton ? btnText : message;
+    const start = el?.selectionStart ?? current.length;
+    const end = el?.selectionEnd ?? current.length;
+    const next = `${current.slice(0, start)}${token}${current.slice(end)}`;
+    if (isButton) setBtnText(next); else setMessage(next);
+    requestAnimationFrame(() => {
+      el?.focus();
+      const cursor = start + token.length;
+      el?.setSelectionRange(cursor, cursor);
+    });
+  }
+
   async function handlePhotoFile(file: File | null) {
     if (!file) return;
     setPhotoFileName(file.name);
@@ -239,7 +302,7 @@ export function BroadcastPage() {
     setPreviewLoading(true);
     setPreviewError('');
     try {
-      const res = await previewBroadcast(audience, recipient?.tg_id ? String(recipient.tg_id) : undefined, recipient?.username, message);
+      const res = await previewBroadcast(audience, recipient?.tg_id ? String(recipient.tg_id) : undefined, recipient?.username, message, btnText);
       setPreview(res);
     } catch (err) {
       setPreview(null);
@@ -252,11 +315,6 @@ export function BroadcastPage() {
       setPreviewLoading(false);
     }
   }
-
-  const previewCount = preview
-    ? Number(preview.count ?? preview.recipient_count ?? preview.total ?? NaN)
-    : NaN;
-  const previewSample = preview?.sample || preview?.recipients || [];
 
   async function handleSend() {
     if (composeError) {
@@ -563,13 +621,35 @@ export function BroadcastPage() {
             <div className="form-group" style={{ marginBottom: 16 }}>
               <label className="form-label">Message</label>
               <textarea
+                ref={messageRef}
                 className="form-input"
                 rows={4}
-                placeholder="Type the message… HTML like <b>bold</b> and <i>italic</i> is supported. Use {name} for personalization."
+                placeholder="Type the message… HTML like <b>bold</b> and <i>italic</i> is supported. Tap a variable below to mention each person by name."
                 value={message}
+                onFocus={() => setVariableTarget('message')}
                 onChange={e => setMessage(e.target.value)}
                 style={{ width: '100%', boxSizing: 'border-box' }}
               />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 700 }}>
+                  Mention each person:
+                </span>
+                {BROADCAST_VARIABLES.map(v => (
+                  <button
+                    key={v.token}
+                    type="button"
+                    className="btn btn--secondary btn--sm"
+                    onMouseDown={e => e.preventDefault()}
+                    onClick={() => insertVariable(v.token)}
+                    title={`Insert ${v.token} into the ${variableTarget === 'button' ? 'button text' : 'message'}`}
+                  >
+                    {v.label} {v.token}
+                  </button>
+                ))}
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  Inserts into {variableTarget === 'button' ? 'button text' : 'message'} at the cursor. Each recipient gets their own value.
+                </span>
+              </div>
             </div>
 
             <div className="form-group" style={{ marginBottom: 16 }}>
@@ -621,8 +701,10 @@ export function BroadcastPage() {
               <div className="form-group">
                 <label className="form-label">Button text (optional)</label>
                 <input
-                  type="text" className="form-input" placeholder="e.g. Open App"
-                  value={btnText} onChange={e => setBtnText(e.target.value)}
+                  ref={btnTextRef}
+                  type="text" className="form-input" placeholder="e.g. Open App, {first_name}"
+                  value={btnText} onFocus={() => setVariableTarget('button')}
+                  onChange={e => setBtnText(e.target.value)}
                   style={{ width: '100%', boxSizing: 'border-box' }}
                 />
               </div>
@@ -698,6 +780,12 @@ export function BroadcastPage() {
                           {s.first_name || 'User'}
                           {s.username ? ` ${maskUsername(s.username)}` : ''}
                           {' · TG '}{maskTgId(s.tg_id)}
+                          {s.rendered_message ? (
+                            <div style={{ color: 'var(--text-primary)', whiteSpace: 'pre-wrap', marginTop: 3 }}>
+                              “{s.rendered_message}”
+                              {s.rendered_btn_text ? ` · Button: ${s.rendered_btn_text}` : ''}
+                            </div>
+                          ) : null}
                         </li>
                       ))}
                     </ul>
@@ -857,7 +945,7 @@ export function BroadcastPage() {
               borderBottom: '1px solid #101921', color: '#fff', display: 'flex', alignItems: 'center', gap: 8,
             }}>
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--brand-secondary)' }} />
-              Telegram Preview · {audienceSummary}
+              Telegram Preview · {audienceSummary} · as {previewPersonLabel}
             </div>
             <div style={{ padding: 16, minHeight: 220, background: '#0e1621', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
               <div style={{
@@ -876,7 +964,7 @@ export function BroadcastPage() {
                   style={{ fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: '18px', wordBreak: 'break-word' }}
                   dangerouslySetInnerHTML={{
                     __html: sanitizeBroadcastHtml(
-                      (message || '<i>Compose a message to preview…</i>').replace(/\n/g, '<br/>'),
+                      (renderedPreviewMessage || '<i>Compose a message to preview…</i>').replace(/\n/g, '<br/>'),
                     ),
                   }}
                 />
@@ -890,7 +978,7 @@ export function BroadcastPage() {
                   borderRadius: 4, padding: '8px 12px', textAlign: 'center', color: '#fff',
                   fontSize: 12, fontWeight: 600, boxSizing: 'border-box',
                 }}>
-                  {btnText.trim()}
+                  {renderedPreviewButton.trim()}
                 </div>
               )}
             </div>
@@ -933,12 +1021,13 @@ export function BroadcastPage() {
             background: 'rgba(0,0,0,0.25)', border: '1px solid var(--border-color)', borderRadius: 10,
             padding: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 13,
           }}>
-            {message.trim() || '(photo only)'}
+            {renderedPreviewMessage.trim() || '(photo only)'}
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 8 }}>Sample as {previewPersonLabel}. Every recipient gets their own name/username/balance.</div>
           </div>
           {photoUrl.trim() && <p style={{ fontSize: 12, color: 'var(--text-muted)', wordBreak: 'break-all' }}>Photo: {photoUrl.trim()}</p>}
           {btnText.trim() && btnUrl.trim() && (
             <p style={{ fontSize: 12, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
-              Button: {btnText.trim()} → {btnUrl.trim()}
+              Button sample: {renderedPreviewButton.trim()} → {btnUrl.trim()}
             </p>
           )}
         </ConfirmModal>
@@ -1068,9 +1157,11 @@ export function BroadcastPage() {
                         </td>
                         <td style={{ fontFamily: 'monospace', color: 'var(--text-muted)' }}>{rm.tg_id}</td>
                         <td style={{ whiteSpace: 'pre-wrap', maxWidth: 240 }}>
-                          {rm.custom_message
-                            ? <span style={{ color: 'var(--accent)' }}>⚠️ Customized:<br />{rm.custom_message}</span>
-                            : <span style={{ color: 'var(--text-muted)' }}>Default broadcast</span>}
+                          {rm.rendered_message
+                            ? <span>{rm.custom_message ? '⚠️ Customized: ' : ''}{rm.rendered_message}{rm.rendered_btn_text ? <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>Button: {rm.rendered_btn_text}</div> : null}</span>
+                            : rm.custom_message
+                              ? <span style={{ color: 'var(--accent)' }}>⚠️ Customized:<br />{rm.custom_message}</span>
+                              : <span style={{ color: 'var(--text-muted)' }}>Default broadcast</span>}
                         </td>
                         <td>
                           {rm.status === 'sent' && Number(rm.telegram_message_id || 0) > 0 ? (
@@ -1089,7 +1180,7 @@ export function BroadcastPage() {
                                 className="btn btn--secondary btn--sm"
                                 onClick={() => {
                                   setEditingRecipientMessage(rm);
-                                  setRecipientCustomText(rm.custom_message || viewingDetails.message || '');
+                                  setRecipientCustomText(rm.custom_message || rm.rendered_message || viewingDetails.message || '');
                                   setRecipientCustomImage(photoOf(viewingDetails));
                                 }}
                               >
