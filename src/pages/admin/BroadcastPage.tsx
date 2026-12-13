@@ -239,7 +239,7 @@ export function BroadcastPage() {
     setPreviewLoading(true);
     setPreviewError('');
     try {
-      const res = await previewBroadcast(audience, recipient?.tg_id ? String(recipient.tg_id) : undefined);
+      const res = await previewBroadcast(audience, recipient?.tg_id ? String(recipient.tg_id) : undefined, recipient?.username, message);
       setPreview(res);
     } catch (err) {
       setPreview(null);
@@ -268,6 +268,7 @@ export function BroadcastPage() {
       const res = await sendBroadcast({
         audience,
         recipient_tg_id: audience === 'single' && recipient ? String(recipient.tg_id) : undefined,
+        recipient_username: audience === 'single' && recipient ? String(recipient.username || '').replace(/^@+/, '') : undefined,
         message: message.trim(),
         photo_url: photoUrl.trim() || undefined,
         button_text: btnText.trim() || undefined,
@@ -413,7 +414,7 @@ export function BroadcastPage() {
 
   const audienceSummary = audience === 'single'
     ? recipient
-      ? `Single person: ${recipient.first_name || 'User'}${recipient.username ? ` (@${recipient.username})` : ''} · TG ${maskTgId(recipient.tg_id)}`
+      ? `Single person: ${recipient.first_name || 'User'}${recipient.username ? ` (@${String(recipient.username).replace(/^@+/, '')})` : ''} · TG ${maskTgId(recipient.tg_id)}`
       : 'Single person: nobody picked yet'
     : AUDIENCES.find(a => a.id === audience)?.label || audience;
 
