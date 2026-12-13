@@ -131,6 +131,70 @@ const STATE_LABEL: Record<ScheduleState, string> = {
   preset: 'Preset · not added yet',
 };
 
+// Next occurrence, px style: the calendar itself knows what comes next.
+// Fixed month/day presets roll to next year once passed; backend rows use
+// their dates, recurring rows roll forward a year at a time; scheduled
+// rows count to their scheduled start. Moving-date holidays (Fasika, Eid)
+// have no fixed day, so they sort after dated upcoming ones.
+interface Occurrence { start: Date; end: Date; }
+
+function occurrenceFor(card: { preset: HolidayPreset | null; holiday: Holiday | null }, now: Date): Occurrence | null {
+  const h = card.holiday;
+  if (h?.scheduled_start && scheduleState(h) === 'scheduled') {
+    const start = new Date(h.scheduled_start);
+    const end = h.scheduled_end ? new Date(h.scheduled_end) : new Date(start.getTime() + 86400000);
+    if (!Number.isNaN(start.getTime())) return { start, end };
+  }
+  const startStr = dateOnly(h?.start_date);
+  if (startStr) {
+    let start = new Date(`${startStr}T00:00:00`);
+    const endStr = dateOnly(h?.end_date);
+    let end = endStr ? new Date(`${endStr}T23:59:59`) : new Date(start.getTime() + 86399000);
+    if (Number.isNaN(start.getTime())) return null;
+    if (end < now && truthyFlag(h?.is_recurring)) {
+      while (end < now) {
+        start = new Date(start); start.setFullYear(start.getFullYear() + 1);
+        end = new Date(end); end.setFullYear(end.getFullYear() + 1);
+      }
+    }
+    return { start, end };
+  }
+  const preset = card.preset;
+  if (preset?.monthDay) {
+    const [m, d] = preset.monthDay.split('-').map(Number);
+    let start = new Date(now.getFullYear(), m - 1, d);
+    let end = new Date(start); end.setDate(end.getDate() + Math.max(0, preset.durationDays - 1)); end.setHours(23, 59, 59);
+    if (end < now) {
+      start = new Date(now.getFullYear() + 1, m - 1, d);
+      end = new Date(start); end.setDate(end.getDate() + Math.max(0, preset.durationDays - 1)); end.setHours(23, 59, 59);
+    }
+    return { start, end };
+  }
+  return null;
+}
+
+function countdownParts(target: Date, now: Date): { days: number; hours: number; mins: number; secs: number } {
+  const diff = Math.max(0, target.getTime() - now.getTime());
+  return {
+    days: Math.floor(diff / 86400000),
+    hours: Math.floor(diff / 3600000) % 24,
+    mins: Math.floor(diff / 60000) % 60,
+    secs: Math.floor(diff / 1000) % 60,
+  };
+}
+
+function relativeLabel(occ: Occurrence | null, state: ScheduleState, now: Date): string {
+  if (!occ) return 'Date moves each year';
+  if (state === 'active' || (occ.start <= now && occ.end >= now)) {
+    const c = countdownParts(occ.end, now);
+    return c.days > 0 ? `Ends in ${c.days}d ${c.hours}h` : `Ends in ${c.hours}h ${c.mins}m`;
+  }
+  const c = countdownParts(occ.start, now);
+  if (c.days === 0) return c.hours === 0 ? `Starts in ${c.mins}m` : `Today · in ${c.hours}h ${c.mins}m`;
+  if (c.days === 1) return `Tomorrow · in 1d ${c.hours}h`;
+  return `In ${c.days} days`;
+}
+
 interface CardItem {
   key: string;
   preset: HolidayPreset | null;
@@ -161,6 +225,11 @@ export function HolidaysPage() {
   const [busyId, setBusyId] = useState<number | string | null>(null);
   const [deleting, setDeleting] = useState<Holiday | null>(null);
   const [confirmActivate, setConfirmActivate] = useState<Holiday | null>(null);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
   const fetchAll = useCallback(async (): Promise<{ holidays: Holiday[]; settings: AdminSettings | null }> => {
     const data = await getHolidays();
@@ -230,10 +299,39 @@ export function HolidaysPage() {
     return items;
   }, [holidays]);
 
+  // Arrange like px: active/today first, then next coming holiday by date,
+  // moving-date presets after dated ones, ended last.
+  const sortedCards = useMemo(() => {
+    const rank = (c: CardItem) => {
+      const state = scheduleState(c.holiday);
+      const occ = occurrenceFor(c, now);
+      if (state === 'active' || (occ && occ.start <= now && occ.end >= now)) return 0;
+      if (occ && occ.start > now) return 1;
+      if (!occ) return 2;
+      return 3;
+    };
+    return [...cards].sort((a, b) => {
+      const ra = rank(a); const rb = rank(b);
+      if (ra !== rb) return ra - rb;
+      const oa = occurrenceFor(a, now); const ob = occurrenceFor(b, now);
+      if (oa && ob) return oa.start.getTime() - ob.start.getTime();
+      if (oa) return -1;
+      if (ob) return 1;
+      return a.name.localeCompare(b.name);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cards, Math.floor(now.getTime() / 60000)]);
+
+  const nextCard = sortedCards.find(c => {
+    const occ = occurrenceFor(c, now);
+    return occ && occ.end >= now && scheduleState(c.holiday) !== 'active';
+  }) || null;
+  const nextOcc = nextCard ? occurrenceFor(nextCard, now) : null;
+
   const presentCount = cards.filter(c => c.preset && c.holiday).length;
   const activeHoliday = holidays.find(h => h.status === 'active') || null;
 
-  const filtered = cards.filter(c => {
+  const filtered = sortedCards.filter(c => {
     const state = scheduleState(c.holiday);
     if (filter === 'ethiopian' && c.category !== 'ethiopian') return false;
     if (filter === 'international' && c.category !== 'international') return false;
@@ -625,6 +723,70 @@ export function HolidaysPage() {
         </div>
       )}
 
+      {/* Next coming holiday, auto-arranged with live countdown, like px */}
+      {nextCard && nextOcc && (() => {
+        const c = countdownParts(nextOcc.start, now);
+        const isToday = nextOcc.start <= now && nextOcc.end >= now;
+        const units: Array<[number, string]> = [[c.days, 'Days'], [c.hours, 'Hours'], [c.mins, 'Mins'], [c.secs, 'Secs']];
+        return (
+          <div style={{
+            background: 'linear-gradient(135deg, var(--accent-glow), var(--secondary-glow))',
+            border: '1px solid var(--brand-secondary)', borderRadius: 16, padding: '18px 22px',
+            display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16,
+          }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--accent-hover)' }}>
+                {isToday ? '🎉 HAPPENING NOW' : '⏳ NEXT COMING HOLIDAY'}
+              </div>
+              <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--text-primary)', marginTop: 2 }}>
+                {nextCard.emoji} {nextCard.name} · {nextCard.discount}% OFF
+              </div>
+              <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
+                {nextOcc.start.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
+                {' — '}
+                {nextOcc.end.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                {' · '}{nextCard.category === 'ethiopian' ? '🇪🇹 Ethiopian' : nextCard.category === 'international' ? '🌐 International' : 'Custom'}
+                {' · '}{relativeLabel(nextOcc, scheduleState(nextCard.holiday), now)}
+              </div>
+              <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+                {nextCard.holiday ? (
+                  <>
+                    <button className="btn btn--primary btn--sm" disabled={backendDown} onClick={() => setConfirmActivate(nextCard.holiday)}>
+                      Activate now
+                    </button>
+                    <button className="btn btn--secondary btn--sm" onClick={() => openEdit(nextCard)}>✏️ Edit / Schedule</button>
+                  </>
+                ) : (
+                  <>
+                    <button className="btn btn--primary btn--sm" disabled={backendDown} onClick={() => nextCard.preset && handleAddPreset(nextCard.preset)}>
+                      + Add holiday
+                    </button>
+                    <button className="btn btn--secondary btn--sm" onClick={() => openEdit(nextCard)}>✏️ Edit &amp; add</button>
+                  </>
+                )}
+              </div>
+            </div>
+            {!isToday && (
+              <div style={{ display: 'flex', gap: 8 }}>
+                {units.map(([v, label]) => (
+                  <div key={label} style={{
+                    background: 'rgba(0,0,0,0.35)', border: '1px solid var(--border-active)', borderRadius: 12,
+                    padding: '10px 0', width: 62, textAlign: 'center',
+                  }}>
+                    <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--text-primary)', lineHeight: 1.1 }}>
+                      {String(v).padStart(2, '0')}
+                    </div>
+                    <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      {label}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Search + filters */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div className="hb-filters">
@@ -662,6 +824,8 @@ export function HolidaysPage() {
           {filtered.map(card => {
             const h = card.holiday;
             const state = scheduleState(h);
+            const occ = occurrenceFor(card, now);
+            const isNext = !!nextCard && card.key === nextCard.key;
             const busy = busyId === (h?.id ?? `preset-${card.preset?.key}`);
             return (
               <div
@@ -670,7 +834,7 @@ export function HolidaysPage() {
                   background: state === 'active'
                     ? 'linear-gradient(135deg, var(--accent-glow), var(--secondary-glow))'
                     : 'rgba(255,255,255,0.03)',
-                  border: `1px solid ${state === 'active' ? 'var(--brand-secondary)' : 'rgba(255,255,255,0.08)'}`,
+                  border: `1px solid ${state === 'active' || isNext ? 'var(--brand-secondary)' : 'rgba(255,255,255,0.08)'}`,
                   borderRadius: 14, padding: 18, display: 'flex', flexDirection: 'column',
                   justifyContent: 'space-between', gap: 14, opacity: state === 'preset' ? 0.82 : 1,
                 }}
@@ -711,6 +875,10 @@ export function HolidaysPage() {
                       {STATE_LABEL[state]}
                       {state === 'scheduled' && h?.scheduled_start ? ` · starts ${formatDateTime(h.scheduled_start)}` : ''}
                       {state === 'scheduled' && h?.scheduled_end ? ` · ends ${formatDateTime(h.scheduled_end)}` : ''}
+                    </span>
+                    <span style={{ fontWeight: 800, color: isNext || state === 'active' ? 'var(--brand-secondary)' : 'var(--accent-hover)' }}>
+                      {isNext ? '⏳ Next · ' : ''}{relativeLabel(occ, state, now)}
+                      {occ ? ` · ${occ.start.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}` : ''}
                     </span>
                     {h && (
                       <span>
@@ -814,6 +982,7 @@ export function HolidaysPage() {
                           ? `${formatDate(card.holiday.start_date)} to ${formatDate(card.holiday.end_date)}`
                           : 'Preset · not added yet'}
                         {' · '}{STATE_LABEL[state]}
+                        {' · '}{relativeLabel(occurrenceFor(card, now), state, now)}
                         {state === 'scheduled' && card.holiday?.scheduled_start
                           ? ` · ${formatDateTime(card.holiday.scheduled_start)}` : ''}
                       </div>
