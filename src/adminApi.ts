@@ -478,6 +478,7 @@ export interface AdminBroadcast {
 export interface BroadcastPayload {
   audience: BroadcastAudience;
   recipient_tg_id?: string;
+  recipient_username?: string;
   message: string;
   photo_url?: string;
   button_text?: string;
@@ -530,10 +531,25 @@ export async function createBroadcast(message: string, imageUrl?: string, btnTex
  * POST /admin/broadcasts/preview { audience, recipient_tg_id }
  * Never sends anything.
  */
-export async function previewBroadcast(audience: BroadcastAudience, recipientTgId?: string): Promise<BroadcastPreview> {
+export async function previewBroadcast(
+  audience: BroadcastAudience,
+  recipientTgId?: string,
+  recipientUsername?: string,
+  message?: string,
+): Promise<BroadcastPreview> {
+  const tgId = String(recipientTgId || '').trim();
+  const username = String(recipientUsername || '').trim().replace(/^@+/, '');
   return adminFetch<BroadcastPreview>('/admin/broadcasts/preview', {
     method: 'POST',
-    body: JSON.stringify({ audience, recipient_tg_id: recipientTgId || undefined }),
+    body: JSON.stringify({
+      audience,
+      // Full numeric ID internally; the UI only displays it masked.
+      target_tg_id: /^\d+$/.test(tgId) ? tgId : undefined,
+      recipient_tg_id: /^\d+$/.test(tgId) ? tgId : undefined,
+      target_username: username || undefined,
+      recipient_username: username || undefined,
+      message: message?.trim() || 'Preview',
+    }),
   });
 }
 
@@ -557,7 +573,10 @@ export async function sendBroadcast(payload: BroadcastPayload): Promise<{
     method: 'POST',
     body: JSON.stringify({
       audience: payload.audience,
+      target_tg_id: payload.recipient_tg_id || undefined,
       recipient_tg_id: payload.recipient_tg_id || undefined,
+      target_username: payload.recipient_username?.replace(/^@+/, '') || undefined,
+      recipient_username: payload.recipient_username?.replace(/^@+/, '') || undefined,
       message: payload.message,
       photo_url: payload.photo_url || undefined,
       imageUrl: payload.photo_url || undefined,
