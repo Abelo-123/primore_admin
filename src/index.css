@@ -1756,3 +1756,46 @@ a {
   .cz-controls .cz-grid { grid-template-columns: 1fr; }
   .cz-templates__grid { grid-template-columns: 1fr; }
 }
+
+/* Editor sheet below preview: never covers the edited block.
+   Preview shrinks, sheet scrolls internally, keyboard height comes
+   from --cz-vvh (visualViewport) so both stay visible together. */
+.cz-reset-btn { border-color: rgba(248,113,113,.55) !important; color: #f87171 !important; font-weight: 800; }
+.cz-inline--sheet {
+  position: relative; left: auto; right: auto; bottom: auto; z-index: 5;
+  width: min(380px, 100%); box-sizing: border-box; flex: 1 1 auto; min-height: 0;
+  max-height: calc(var(--cz-vvh, 100vh) * .44);
+}
+.cz-inline--sheet .cz-inline__head {
+  position: sticky; top: -10px; z-index: 2; margin: -10px -10px 0; padding: 10px;
+  background: var(--bg-card); border-radius: 16px 16px 0 0;
+}
+.cz-stage--editing { height: 100%; min-height: 0; }
+.cz-stage--editing .cz-stage__hint { display: none; }
+.cz-stage--editing .cz-phone { flex: 0 1 auto; min-height: 0; }
+.cz-stage--editing .cz-phone__screen {
+  min-height: 210px; max-height: calc(var(--cz-vvh, 100vh) * .36);
+}
+.cz-preview-sticky:has(.cz-stage--editing) {
+  height: calc(var(--cz-vvh, 100vh) - 16px); max-height: calc(var(--cz-vvh, 100vh) - 16px);
+  overflow: hidden;
+}
+/* Slim action bar while editing so it cannot cover the sheet/preview. */
+.cz--editing .cz-actionbar { padding: 6px 10px; }
+.cz--editing .cz-actionbar__status small { display: none; }
+.cz--editing .cz-actionbar__publish { min-height: 36px; }
+@media (max-width: 760px) {
+  /* Editing: preview + sheet fill the visible (keyboard-aware) height
+     above the slim action bar; builder tabs stop sticking over it. */
+  .cz--editing .cz-preview-sticky {
+    height: calc(var(--cz-vvh, 100vh) - 72px);
+    max-height: calc(var(--cz-vvh, 100vh) - 72px);
+  }
+  .cz--editing .cz-builder-tabs { position: static; }
+  .cz--editing .cz-actionbar__status { display: none; }
+  .cz--editing .cz-actionbar__buttons .btn { min-height: 38px; }
+  .cz-inline--sheet { max-height: none; }
+  .cz-stage--editing .cz-phone__screen { min-height: 180px; max-height: calc(var(--cz-vvh, 100vh) * .32); }
+  /* 16px inputs stop mobile zoom jumping the preview while typing. */
+  .cz-inline .form-input { font-size: 16px; }
+}
