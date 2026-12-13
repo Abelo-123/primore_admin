@@ -275,13 +275,22 @@ export function BroadcastPage() {
         button_url: btnUrl.trim() || undefined,
         scheduled_at: scheduleLater && scheduledAt ? new Date(scheduledAt).toISOString() : undefined,
       });
-      setShowSendConfirm(false);
       if (scheduleLater) {
+        setShowSendConfirm(false);
         showToast('success', `Broadcast scheduled for ${new Date(scheduledAt).toLocaleString()}`);
       } else {
         const delivered = Number(res.delivered_count ?? res.sent_count ?? 0);
         const failed = Number(res.failed_count ?? 0);
-        showToast('success', `Broadcast sent. Delivered: ${delivered}, Failed: ${failed}`);
+        if (delivered <= 0) {
+          showToast('error', String((res as any).error || `Broadcast not delivered. Delivered: 0, Failed: ${failed}. Check Send History for the reason.`));
+          await load();
+          return;
+        }
+        setShowSendConfirm(false);
+        showToast(failed > 0 ? 'error' : 'success',
+          failed > 0
+            ? `Broadcast partly delivered. Delivered: ${delivered}, Failed: ${failed}. Check Send History.`
+            : `Broadcast delivered by @${String((res as any).bot_username || 'Primora444_bot')}. Delivered: ${delivered}, Failed: 0`);
       }
       setMessage('');
       setPhotoUrl('');
@@ -1064,17 +1073,17 @@ export function BroadcastPage() {
                             : <span style={{ color: 'var(--text-muted)' }}>Default broadcast</span>}
                         </td>
                         <td>
-                          {rm.status === 'sent' ? (
-                            <span style={{ color: 'var(--brand-secondary)' }}>✓ Sent</span>
+                          {rm.status === 'sent' && Number(rm.telegram_message_id || 0) > 0 ? (
+                            <span style={{ color: 'var(--brand-secondary)' }}>✓ Delivered<div style={{ fontSize: 10, color: 'var(--text-muted)' }}>Telegram message {rm.telegram_message_id}</div></span>
                           ) : (
                             <span style={{ color: '#f87171' }}>
                               ✗ Failed
-                              <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{rm.error_message || 'Unknown error'}</div>
+                              <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{rm.error_message || 'Telegram did not confirm delivery with a message_id'}</div>
                             </span>
                           )}
                         </td>
                         <td>
-                          {rm.status === 'sent' && (
+                          {rm.status === 'sent' && Number(rm.telegram_message_id || 0) > 0 && (
                             <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                               <button
                                 className="btn btn--secondary btn--sm"
