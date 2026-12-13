@@ -489,7 +489,11 @@ export interface BroadcastPayload {
 export interface BroadcastPreviewSample {
   tg_id?: string | number | null;
   first_name?: string | null;
+  last_name?: string | null;
   username?: string | null;
+  balance?: number | null;
+  rendered_message?: string;
+  rendered_btn_text?: string;
 }
 
 export interface BroadcastPreview {
@@ -499,6 +503,8 @@ export interface BroadcastPreview {
   total?: number;
   recipient_count?: number;
   sample?: BroadcastPreviewSample[];
+  sample_recipients?: BroadcastPreviewSample[];
+  sample_preview?: BroadcastPreviewSample | null;
   recipients?: BroadcastPreviewSample[];
 }
 
@@ -510,8 +516,12 @@ export interface BroadcastMessageDetail {
   status: 'sent' | 'failed';
   error_message: string | null;
   custom_message: string | null;
+  rendered_message?: string | null;
+  rendered_btn_text?: string | null;
+  balance_snapshot?: number | string | null;
   created_at: string;
   first_name?: string | null;
+  last_name?: string | null;
   username?: string | null;
 }
 
@@ -536,6 +546,7 @@ export async function previewBroadcast(
   recipientTgId?: string,
   recipientUsername?: string,
   message?: string,
+  buttonText?: string,
 ): Promise<BroadcastPreview> {
   const tgId = String(recipientTgId || '').trim();
   const username = String(recipientUsername || '').trim().replace(/^@+/, '');
@@ -549,6 +560,8 @@ export async function previewBroadcast(
       target_username: username || undefined,
       recipient_username: username || undefined,
       message: message?.trim() || 'Preview',
+      btn_text: buttonText?.trim() || undefined,
+      button_text: buttonText?.trim() || undefined,
     }),
   });
 }
