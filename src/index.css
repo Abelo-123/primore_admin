@@ -1799,3 +1799,93 @@ a {
   /* 16px inputs stop mobile zoom jumping the preview while typing. */
   .cz-inline .form-input { font-size: 16px; }
 }
+
+/* ─── Customisation mobile portrait: compact, never wide ───────
+   Root cause of the stretched layout: flex/grid children kept their
+   min-content width (long toolbar labels, 750px history table inside
+   the phone, fixed grid columns), so the whole page overflowed
+   sideways and everything looked huge and clipped. Everything below
+   forces min-width:0, wraps text, caps the phone preview and keeps
+   controls in one column under it. */
+.cz, .cz *, .cz *::before, .cz *::after { box-sizing: border-box; }
+.cz { width: 100%; max-width: 100%; min-width: 0; overflow-x: clip; }
+.cz-builder, .cz-controls, .cz-preview-sticky, .cz-stage,
+.cz-panel, .cz-templates, .cz-grid { min-width: 0; max-width: 100%; }
+.cz-toolbar > div:first-child { min-width: 0; flex: 1 1 260px; }
+.cz-toolbar__actions { min-width: 0; }
+.cz-toolbar__actions .btn { white-space: normal; text-align: center; min-width: 0; }
+.cz-field--grow { flex: 1 1 200px; min-width: 0; }
+.cz-phone { width: min(390px, 100%); max-width: 390px; margin-inline: auto; }
+.cz-inline--sheet { width: min(390px, 100%); max-width: 390px; margin-inline: auto; }
+.cz-pageswitch { width: min(390px, 100%); max-width: 390px; }
+.cz-customer table, .cz-phone__screen table { max-width: 100%; }
+@media (min-width: 761px) {
+  .cz-builder { grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); max-width: 1240px; }
+  .cz-controls .cz-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cz-templates__grid { grid-template-columns: repeat(auto-fill, minmax(min(215px, 100%), 1fr)); }
+}
+@media (max-width: 760px) {
+  html, body { overflow-x: clip; max-width: 100vw; }
+  .admin-layout, .main-content, .page-content { min-width: 0; max-width: 100vw; }
+  .main-content { flex: 1 1 auto; width: 100%; }
+  .page-content { padding: 10px; }
+  .header { padding: 0 12px; }
+  .cz { padding-bottom: 104px; }
+  .cz-toolbar { flex-direction: column; gap: 8px; margin-bottom: 10px; }
+  .cz-title { font-size: 18px; }
+  .cz-subtitle { font-size: 12px; max-width: 100%; }
+  .cz-toolbar__actions { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+  .cz-toolbar__actions .cz-badge { flex: 1 1 100%; text-align: center; padding: 5px 8px; font-size: 11.5px; }
+  .cz-toolbar__actions .btn { flex: 1 1 0; padding: 7px 4px; font-size: 12px; min-height: 36px; }
+  .cz-toolbar__actions .btn--primary { flex: 1.3 1 0; }
+  .cz-warning, .cz-error { padding: 9px 10px; font-size: 12px; overflow-wrap: anywhere; }
+  .cz-builder { display: block; width: 100%; }
+  /* Preview is a capped, centered phone, not a full-width slab.
+     It is not sticky on mobile: sticky + editor sheet covered the
+     controls and the edited block. Tabs stick instead. */
+  .cz-preview-sticky { position: static; max-height: none; overflow: visible; padding: 0; background: transparent; }
+  .cz-stage { gap: 8px; width: 100%; }
+  .cz-pageswitch { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-radius: 14px; }
+  .cz-pageswitch button { padding: 7px 2px; font-size: 11px; white-space: normal; line-height: 1.2; min-width: 0; }
+  .cz-phone { border-radius: 28px; padding: 7px; }
+  .cz-phone__screen { min-height: 320px; max-height: min(520px, 54vh); border-radius: 22px 22px 0 0; overflow-x: hidden; }
+  .cz-stage__hint { font-size: 11px; max-width: 390px; }
+  /* Editor sheet below the phone in normal flow, never overlaying. */
+  .cz--editing .cz-preview-sticky { height: auto; max-height: none; overflow: visible; }
+  .cz-stage--editing { height: auto; }
+  .cz-stage--editing .cz-phone__screen { min-height: 240px; max-height: min(400px, 42vh); }
+  .cz-inline--sheet { max-height: none; overflow: visible; padding: 10px; }
+  .cz-inline--sheet .cz-inline__head { position: static; margin: 0; padding: 0 0 4px; }
+  .cz-inline .cz-slider { margin-bottom: 6px; }
+  .cz-inline__row > * { flex: 1 1 120px; }
+  .cz-builder-tabs { position: sticky; top: 6px; z-index: 30; width: 100%;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; margin: 10px 0; }
+  .cz-builder-tab { min-height: 40px; padding: 6px 2px; font-size: 12.5px; line-height: 1.2;
+    white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+  .cz-controls { width: 100%; }
+  .cz-controls .cz-grid, .cz-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .cz-panel, .cz-templates { position: static; max-height: none; overflow: visible; padding: 12px; margin-bottom: 10px; }
+  .cz-templates__grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .cz-template { padding: 11px; }
+  .cz-shape-selectors { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .cz-news-types { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cz-actions .btn { flex: 1 1 0; min-width: 0; white-space: normal; padding: 8px 4px; font-size: 12px; }
+  .cz-field--grow { flex: 1 1 100%; }
+  .cz-layer { flex-wrap: wrap; }
+  .cz-disabled-tools { flex-wrap: wrap; }
+  .cz-disabled-tools select { flex: 1 1 120px; }
+  .cz-colorrow { flex-wrap: wrap; }
+  .cz-hex { width: 96px; }
+  .cz-actionbar { left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    padding: 8px; gap: 6px; flex-wrap: nowrap; }
+  .cz-actionbar__status { display: none; }
+  .cz-actionbar__buttons { width: 100%; margin: 0; display: flex; flex-wrap: nowrap; gap: 6px; }
+  .cz-actionbar__buttons .btn { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 7px 2px;
+    font-size: 12px; white-space: normal; text-align: center; }
+  .cz-actionbar__buttons .btn--sm { flex: 0 0 38px; }
+  .cz-actionbar__publish { flex: 1.4 1 0 !important; }
+  .cz-confirm { padding: 16px; }
+  .cz-confirm__buttons .btn { flex: 1 1 0; min-width: 0; white-space: normal; }
+}
+.cz-customer .history-table-new { min-width: 0; width: 100%; }
+.cz-customer .history-table-wrapper, .cz-customer .history-table-container { max-width: calc(100% - 32px); overflow-x: auto; }
