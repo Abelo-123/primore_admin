@@ -81,6 +81,53 @@ function draftSemantic(d: Draft): string {
   const copy = structuredClone(d); syncCanonicalDraft(copy);
   return JSON.stringify({ mode: copy.defaultMode, variants: copy.variants });
 }
+// Draft format v2 = one canonical base shared by Black/Light. Older
+// drafts stored two divergent variants and restoring them variant by
+// variant let an untouched Light default (circles, yellow) replace the
+// admin's custom Black design (squares). Migration therefore rebuilds
+// a full appearance payload and runs the same canonical normalization
+// as published settings: the customised variant wins, the other mode
+// is derived by surface contrast only, intentional edits in the core
+// (last edited slot) are preserved.
+const DRAFT_VERSION = 2;
+function restoreDraft(parsed: any, initial: Draft): Draft | null {
+  const saved = parsed?.draft;
+  if (!saved?.c) return null;
+  let draft: Draft;
+  if (saved.variants?.dark?.c && saved.variants?.light?.c) {
+    const core = structuredClone(saved.c); delete core.appearance;
+    const payload = { ...core, appearance: {
+      mode: ['system', 'dark', 'light'].includes(saved.defaultMode) ? saved.defaultMode : 'system',
+      // Only v2 drafts carry a trustworthy canonical slot; for older
+      // drafts canonicalMode was just the preview mode, so omit it and
+      // let normalization pick the genuinely customised variant.
+      ...(parsed.draftVersion >= DRAFT_VERSION && saved.canonicalMode
+        ? { canonicalMode: saved.canonicalMode } : {}),
+      dark: variantFromCore(saved.variants.dark.c,
+        normalizeHex(saved.variants.dark.primary, initial.primary),
+        normalizeHex(saved.variants.dark.secondary, initial.secondary)),
+      light: variantFromCore(saved.variants.light.c,
+        normalizeHex(saved.variants.light.primary, initial.primary),
+        normalizeHex(saved.variants.light.secondary, initial.secondary)),
+    } };
+    draft = draftFromCustomization(normalizeCustomization(payload), initial.primary, initial.secondary);
+  } else {
+    draft = draftFromCustomization(normalizeCustomization(saved.c),
+      normalizeHex(saved.primary, initial.primary),
+      normalizeHex(saved.secondary, initial.secondary));
+  }
+  if (['system', 'dark', 'light'].includes(saved.defaultMode)) draft.defaultMode = saved.defaultMode;
+  // Keep the preview mode the admin left, but its content is now the
+  // canonical base transformed for that mode, never a stale default.
+  if (saved.editingMode === 'dark' || saved.editingMode === 'light') {
+    draft.editingMode = saved.editingMode;
+    const v = draft.variants[draft.editingMode];
+    draft.c = structuredClone(v.c); draft.primary = v.primary; draft.secondary = v.secondary;
+  }
+  forceDraftThemeVisible(draft);
+  syncCanonicalDraft(draft);
+  return draft;
+}
 function draftPublishPayload(d: Draft): AppCustomization {
   const copy = structuredClone(d); forceDraftThemeVisible(copy); syncCanonicalDraft(copy);
   const payloadVariant = (mode: ThemeMode) => variantFromCore(copy.variants[mode].c,
@@ -304,14 +351,11 @@ export function CustomizationPage() {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed?.resellerId === RESELLER_ID && parsed?.draft?.c) {
-            const candidate: Draft = parsed.draft.variants && parsed.draft.editingMode
-              ? { ...parsed.draft, canonicalMode: parsed.draft.canonicalMode || parsed.draft.editingMode, c: normalizeCustomization(parsed.draft.c),
-                  variants: { dark: { ...parsed.draft.variants.dark, c: normalizeCustomization(parsed.draft.variants.dark.c) },
-                              light: { ...parsed.draft.variants.light, c: normalizeCustomization(parsed.draft.variants.light.c) } } }
-              : draftFromCustomization(normalizeCustomization(parsed.draft.c),
-                  normalizeHex(parsed.draft.primary, initial.primary),
-                  normalizeHex(parsed.draft.secondary, initial.secondary));
-            if (draftSemantic(candidate) !== draftSemantic(initial)) restored = candidate;
+            const candidate = restoreDraft(parsed, initial);
+            // A stale draft that canonicalises back to the live design
+            // is dropped instead of reverting the builder to defaults.
+            if (candidate && draftSemantic(candidate) !== draftSemantic(initial)) restored = candidate;
+            else scopedLocalRemove(CUSTOMIZATION_DRAFT_KEY);
           }
         }
       } catch { scopedLocalRemove(CUSTOMIZATION_DRAFT_KEY); }
@@ -360,7 +404,7 @@ export function CustomizationPage() {
       scopedLocalRemove(CUSTOMIZATION_DRAFT_KEY);
     } else {
       scopedLocalSet(CUSTOMIZATION_DRAFT_KEY, JSON.stringify({
-        resellerId: RESELLER_ID, draft, savedAt: new Date().toISOString(),
+        resellerId: RESELLER_ID, draftVersion: DRAFT_VERSION, draft, savedAt: new Date().toISOString(),
       }));
     }
   }, [draft, live]);
@@ -578,7 +622,7 @@ export function CustomizationPage() {
     setSelection(null);
     if (unsaved) {
       scopedLocalSet(CUSTOMIZATION_DRAFT_KEY, JSON.stringify({
-        resellerId: RESELLER_ID, draft, savedAt: new Date().toISOString(),
+        resellerId: RESELLER_ID, draftVersion: DRAFT_VERSION, draft, savedAt: new Date().toISOString(),
       }));
       setReadyToPublish(true);
       showToast('success', 'Done — draft saved on this device. Ready to Publish.');
@@ -650,9 +694,9 @@ export function CustomizationPage() {
           <button type="button" className="btn btn--secondary btn--sm" disabled={!past.length} onClick={undo} title="Undo">↩ Undo</button>
           <button type="button" className="btn btn--secondary btn--sm" disabled={!future.length} onClick={redo} title="Redo">↪ Redo</button>
           <button type="button" className="btn btn--secondary btn--sm cz-reset-btn" onClick={() => setConfirmAction('reset')} title="Back to the first original customisation (draft only, Publish to save)">↺ Reset</button>
-          <button type="button" className="btn btn--secondary btn--sm" disabled={!unsaved || publishing} onClick={() => setConfirmAction('discard')}>Discard draft</button>
+          <button type="button" className="btn btn--secondary btn--sm" disabled={!unsaved || publishing} onClick={() => setConfirmAction('discard')}>Discard</button>
           <button type="button" className="btn btn--primary" disabled={!unsaved || publishing} onClick={() => setConfirmAction('publish')}>
-            {publishing ? 'Publishing…' : `Confirm Publish for ${RESELLER_NAME}`}
+            {publishing ? 'Publishing…' : 'Publish'}
           </button>
         </div>
       </div>
@@ -748,7 +792,7 @@ export function CustomizationPage() {
               {mode === 'dark' ? '🌙 Black preview' : '☀️ Light preview'}{draft.editingMode === mode ? ' · editing' : ''}
             </button>
           ))}
-          <label className="cz-field" style={{ minWidth: 220 }}>
+          <label className="cz-field cz-field--grow">
             <span>Default for customers</span>
             <select className="form-input" value={draft.defaultMode}
               onChange={e => apply(d => { d.defaultMode = e.target.value as ThemePreference; }, '', false)}>
