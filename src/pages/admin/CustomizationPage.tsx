@@ -4,7 +4,8 @@ import { useAdmin } from '../../AdminApp';
 import {
   CUSTOM_BLOCK_TYPES, DEFAULT_CUSTOMIZATION, FUNCTIONAL_BLOCKS, PAGE_IDS, PAGE_LABELS,
   HEADER_ICONS, SHAPE_KINDS, isCustomBlock, makeBlock, normalizeCustomization, shapeCssVars, transformVariantForMode, variantFromCore,
-  type AppCustomization, type LayoutBlock, type NewsMode, type PageId, type ShapeKind, type ThemeMode, type ThemePreference,
+  DEFAULT_HISTORY_COLORS, historyColorCssVars,
+  type AppCustomization, type HistoryColors, type LayoutBlock, type NewsMode, type PageId, type ShapeKind, type ThemeMode, type ThemePreference,
 } from '../../customization';
 import {
   DEFAULT_BRAND_PRIMARY, DEFAULT_BRAND_SECONDARY, applyBrandTheme, ensureContrast, isLightColor, mutedOn, normalizeHex, readableTextOn,
@@ -146,7 +147,8 @@ type Selection =
 interface PreviewData {
   live: boolean; name: string; username: string; tgId: string; photoUrl: string;
   balance: number; inviteCode: string;
-  orders: { id: string; name: string; status: string; charge: string; date: string }[];
+  orders: { id: string; name: string; status: string; charge: string; date: string;
+    service?: string; link?: string; quantity?: number; start?: number; remains?: number; dateTime?: string }[];
   deposits: { amount: string; method: string; status: string; date: string }[];
   category: string; service: string;
 }
@@ -154,8 +156,10 @@ const SAMPLE_PREVIEW: PreviewData = {
   live: false, name: 'Paxyo', username: 'Paxyo', tgId: '779060335', photoUrl: '',
   balance: 973.63, inviteCode: 'REF7BA874335',
   orders: [
-    { id: '#79640041', name: '#6766 TikTok Video Views ×100', status: 'Cancelled', charge: '', date: '' },
-    { id: '#77132347', name: '#5060 TikTok Likes ×100', status: 'Processing', charge: '', date: '' },
+    { id: '#79640041', name: '#6766 TikTok Video Views ×100', status: 'Cancelled', charge: '', date: '',
+      service: '#6766 TikTok Video Views', link: 'https://tiktok.com/@example/video/123', quantity: 100, start: 0, remains: 100, dateTime: 'Dec 12, 2026, 08:24 PM' },
+    { id: '#77132347', name: '#5060 TikTok Likes ×100', status: 'Processing', charge: '', date: '',
+      service: '#5060 TikTok Likes', link: 'https://tiktok.com/@example', quantity: 100, start: 0, remains: 100, dateTime: 'Dec 12, 2026, 07:10 PM' },
   ],
   deposits: [{ amount: '500.00 ETB', method: 'Chapa', status: 'Completed', date: 'Today' }],
   category: 'Select a category', service: 'Select a service',
@@ -329,6 +333,11 @@ export function CustomizationPage() {
               name: `#${o.service_id} ${o.target_link || 'Service'} ×${o.quantity}`,
               status: o.status, charge: o.charge != null ? `${Number(o.charge).toFixed(2)} ETB` : '',
               date: o.created_at ? new Date(o.created_at).toLocaleDateString() : '',
+              service: `#${o.service_id} Service`, link: o.target_link || '',
+              quantity: Number(o.quantity || 0), start: Number(o.start_count || 0), remains: Number(o.remains || 0),
+              dateTime: o.created_at ? new Date(o.created_at).toLocaleString('en-US', {
+                month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true,
+              }) : '-',
             })) : SAMPLE_PREVIEW.orders,
             deposits: ownDeposits.length ? ownDeposits.map(d => ({
               amount: `${Number(d.amount).toFixed(2)} ETB`, method: 'Chapa',
@@ -510,7 +519,7 @@ export function CustomizationPage() {
       setError('Enter the custom profile button link, or choose another button action.'); return false;
     }
     const allColors = [
-      draft.primary, draft.secondary,
+      draft.primary, draft.secondary, ...Object.values(c.historyColors || {}),
       ...c.tabs.flatMap(t => [t.textColor, t.bgColor, t.activeColor, t.iconColor]),
       ...c.socials.flatMap(x => [x.textColor, x.iconColor, x.bgColor]),
       ...PAGE_IDS.flatMap(p => [
@@ -613,6 +622,7 @@ export function CustomizationPage() {
     section('Invite + features', [a.c.invite, a.c.features], [b.c.invite, b.c.features]);
     section('Shapes', a.c.shapes, b.c.shapes);
     section('History template', a.c.historyTemplate, b.c.historyTemplate);
+    section('History colors', a.c.historyColors, b.c.historyColors);
   }
   const changeCount = changedSections.length;
 
@@ -876,7 +886,7 @@ export function CustomizationPage() {
       </section>
 
           )}
-          {builderTab === 'history' && (
+          {builderTab === 'history' && (<>
       <section className="cz-templates" aria-label="History templates">
         <div className="cz-templates__head">
           <h3>◷ History templates · both modes</h3>
@@ -897,8 +907,16 @@ export function CustomizationPage() {
           ))}
         </div>
       </section>
-
-          )}
+      <section className="cz-templates" aria-label="History colors">
+        <div className="cz-templates__head">
+          <h3>🎨 History colors · both modes</h3>
+          <p>Empty follows theme brand/page colors. Set a color to override it in every History template. Light/Black only changes surface contrast.</p>
+        </div>
+        <HistoryColorsEditor colors={c.historyColors} primary={draft.primary} secondary={draft.secondary}
+          patch={(key, v) => apply(d => { d.c.historyColors[key] = v; }, `history-color-${key}`)}
+          reset={() => apply(d => { d.c.historyColors = { ...DEFAULT_HISTORY_COLORS }; })} />
+      </section>
+          </>)}
           {builderTab === 'theme' && (
       <div className="cz-grid">
         {/* Left: layers + library */}
@@ -960,6 +978,9 @@ export function CustomizationPage() {
           {selectedBlock && (
             <BlockInspector
               block={selectedBlock} page={page}
+              historyColors={c.historyColors} primary={draft.primary} secondary={draft.secondary}
+              patchHistoryColor={(key, v) => apply(d => { d.c.historyColors[key] = v; }, `history-color-${key}`)}
+              resetHistoryColors={() => apply(d => { d.c.historyColors = { ...DEFAULT_HISTORY_COLORS }; })}
               patch={(fn, key) => patchBlock(selectedBlock.id, fn, key)}
               onDuplicate={() => {
                 const copy = structuredClone(selectedBlock);
@@ -1323,9 +1344,57 @@ function Toggle({ checked, onChange, label }: {
 
 type Patch<T> = (fn: (x: T) => void, key?: string) => void;
 
-function BlockInspector({ block, page, patch, onDuplicate, onRemove, onMove }: {
+
+const HISTORY_COLOR_FIELDS: { key: keyof HistoryColors; label: string }[] = [
+  { key: 'cardBg', label: 'Card background' }, { key: 'headerBg', label: 'Header background' },
+  { key: 'headerText', label: 'Header text' }, { key: 'rowText', label: 'Row text' },
+  { key: 'mutedText', label: 'Muted text' }, { key: 'orderId', label: 'Order ID' },
+  { key: 'service', label: 'Service' }, { key: 'qty', label: 'Qty' },
+  { key: 'charge', label: 'Charge' }, { key: 'statusCancelled', label: 'Status cancelled' },
+  { key: 'statusProcessing', label: 'Status processing' }, { key: 'statusCompleted', label: 'Status completed' },
+  { key: 'statusPartial', label: 'Status partial' }, { key: 'statusPending', label: 'Status pending' },
+  { key: 'border', label: 'Border' }, { key: 'searchBg', label: 'Search background' },
+  { key: 'searchText', label: 'Search text' }, { key: 'searchBorder', label: 'Search border' },
+  { key: 'searchFocus', label: 'Search focus' }, { key: 'filterActiveBg', label: 'Filter active background' },
+  { key: 'filterActiveText', label: 'Filter active text' },
+];
+function HistoryColorsEditor({ colors, primary, secondary, patch, reset, compact = false }: {
+  colors: HistoryColors; primary: string; secondary: string;
+  patch: (key: keyof HistoryColors, v: string) => void; reset: () => void; compact?: boolean;
+}) {
+  const vars = historyColorCssVars(colors, primary, secondary);
+  const preview: Record<string, string> = {
+    cardBg: vars['--history-card-bg'], headerBg: vars['--history-header-bg'],
+    headerText: vars['--history-header-text'], rowText: vars['--history-row-text'],
+    mutedText: vars['--history-muted-text'], orderId: vars['--history-order-id'],
+    service: vars['--history-service'], qty: vars['--history-qty'], charge: vars['--history-charge'],
+    statusCancelled: vars['--history-status-cancelled'], statusProcessing: vars['--history-status-processing'],
+    statusCompleted: vars['--history-status-completed'], statusPartial: vars['--history-status-partial'],
+    statusPending: vars['--history-status-pending'], border: vars['--history-border'],
+    searchBg: vars['--history-search-bg'], searchText: vars['--history-search-text'],
+    searchBorder: vars['--history-search-border'], searchFocus: vars['--history-search-focus'],
+    filterActiveBg: vars['--history-filter-active-bg'], filterActiveText: vars['--history-filter-active-text'],
+  };
+  return (
+    <div>
+      <div className={compact ? 'cz-inline__colors' : undefined}>
+        {HISTORY_COLOR_FIELDS.map(f => compact
+          ? <MiniColor key={f.key} label={f.label} value={colors[f.key]} onChange={v => patch(f.key, v)} />
+          : <ColorField key={f.key} label={`${f.label}${colors[f.key] ? '' : ` (theme: ${preview[f.key]})`}`}
+              value={colors[f.key]} onChange={v => patch(f.key, v)} />)}
+      </div>
+      <button type="button" className="btn btn--secondary btn--sm" onClick={reset}>
+        Reset History colors to theme
+      </button>
+    </div>
+  );
+}
+
+function BlockInspector({ block, page, patch, onDuplicate, onRemove, onMove, historyColors, primary, secondary, patchHistoryColor, resetHistoryColors }: {
   block: LayoutBlock; page: PageId; patch: Patch<LayoutBlock>;
   onDuplicate: () => void; onRemove: () => void; onMove: (dir: -1 | 1) => void;
+  historyColors: HistoryColors; primary: string; secondary: string;
+  patchHistoryColor: (key: keyof HistoryColors, v: string) => void; resetHistoryColors: () => void;
 }) {
   const custom = isCustomBlock(block.type);
   return (
@@ -1384,6 +1453,13 @@ function BlockInspector({ block, page, patch, onDuplicate, onRemove, onMove }: {
         onChange={v => patch(b => { b.margin = v; }, `m-${block.id}`)} />
       <SliderField label="Corner radius" value={block.radius} min={0} max={40} unit="px"
         onChange={v => patch(b => { b.radius = v; }, `r-${block.id}`)} />
+      {page === 'history' && ['orders', 'search', 'filters'].includes(block.type) && (
+        <>
+          <h4 className="cz-subhead">History colors (empty = theme)</h4>
+          <HistoryColorsEditor colors={historyColors} primary={primary} secondary={secondary}
+            patch={patchHistoryColor} reset={resetHistoryColors} />
+        </>
+      )}
       <h4 className="cz-subhead">Colors (empty = inherit brand/page)</h4>
       <ColorField label="Text / word color" value={block.colors.text}
         onChange={v => patch(b => { b.colors.text = v; }, `ct-${block.id}`)} />
@@ -2035,6 +2111,14 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
           </div>
         </div>
       )}
+      {page === 'history' && ['orders', 'search', 'filters'].includes(block.type) && (
+        <div className="cz-inline__special">
+          <b>History colors · empty follows theme</b>
+          <HistoryColorsEditor compact colors={c.historyColors} primary={draft.primary} secondary={draft.secondary}
+            patch={(key, v) => actions.apply(d => { d.c.historyColors[key] = v; }, `history-color-${key}`)}
+            reset={() => actions.apply(d => { d.c.historyColors = { ...DEFAULT_HISTORY_COLORS }; })} />
+        </div>
+      )}
       {block.type === 'news' && (
         <div className="cz-inline__special">
           <b>NEWS display type</b>
@@ -2198,6 +2282,7 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
         ['--sim-border' as any]: isLightColor(style.bg || '#080d19') ? 'rgba(120,53,15,.20)' : 'rgba(255,255,255,.12)',
         ['--brand-primary' as any]: draft.primary,
         ['--brand-secondary' as any]: draft.secondary,
+        ...historyColorCssVars(c.historyColors, draft.primary, draft.secondary),
         ...shapeCssVars(c.shapes),
         ['--brand-primary-text' as any]: readableTextOn(draft.primary),
         ['--brand-secondary-text' as any]: readableTextOn(draft.secondary),
@@ -2793,7 +2878,7 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
       return (
         <div className="history-filter-row">
           <div className="filter-row">
-            {['All', 'Pending', 'In progress', 'Completed', 'Partial', 'Cancelled'].map((f, i) => (
+            {(c.historyTemplate === 'original-panel' ? ['All', 'Pending', 'Processing', 'Completed'] : ['All', 'Pending', 'In progress', 'Completed', 'Partial', 'Cancelled']).map((f, i) => (
               <button type="button" key={f} className={`filter-pill${i === 0 ? ' filter-pill--active' : ''}`}>{f}</button>
             ))}
           </div>
@@ -2808,9 +2893,34 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
           <div className="history-card__top"><span className="history-card__id">{o.id} ⧉</span>
             <span className={`status-badge status-${o.status.toLowerCase()}`}>{o.status.toUpperCase()}</span></div>
           <div className="history-card__service">{o.name}</div>
-          <div className="history-card__meta"><span>Qty 100</span><span>Start 0</span><span>Remains 0</span>
+          <div className="history-card__meta"><span className="history-qty">Qty 100</span><span>Start 0</span><span>Remains 0</span>
             <span>{o.date || 'Today'}</span><span className="history-card__charge">{o.charge || '44.0000'} ETB</span></div>
         </article>
+      );
+      if (tpl === 'original-panel') return (
+        <div className="history-table-wrapper history-variant--original-panel">
+          <table className="history-table-new history-table-original">
+            <thead><tr><th>ORDER ID</th><th>SERVICE / LINK</th><th className="col-center">QTY</th><th className="col-center">START</th><th className="col-center">REMAINS</th><th className="col-center">CHARGE</th><th>DATE / TIME</th><th>ACTION</th></tr></thead>
+            <tbody>{preview.orders.map(o => {
+              const status = o.status.toLowerCase() === 'in_progress' ? 'processing'
+                : o.status.toLowerCase() === 'canceled' ? 'cancelled' : o.status.toLowerCase();
+              const cancellable = status === 'pending' || status === 'processing';
+              const charge = Number.parseFloat(o.charge);
+              return (<tr key={o.id}>
+                <td className="col-id history-original-id"><span className="order-id-text"><span aria-hidden="true" style={{ fontSize: 12, opacity: .6 }}>⧉</span> {o.id}</span>
+                  <span className={`status-badge status-${status}`}>{status.toUpperCase()}</span></td>
+                <td className="col-service"><div className="service-name-text">{o.service || o.name}</div>
+                  {o.link ? <div className="service-link-text">{o.link.length > 25 ? `${o.link.slice(0, 25)}...` : o.link}</div> : null}</td>
+                <td className="col-center col-qty">{o.quantity ?? 100}</td><td className="col-center">{o.start ?? 0}</td>
+                <td className="col-center">{o.remains ?? 0}</td>
+                <td className="col-charge"><div className="charge-amount">{Number.isFinite(charge) ? charge.toFixed(2) : '44.00'}</div><div className="charge-currency">ETB</div></td>
+                <td className="col-date">{o.dateTime || o.date || '-'}</td>
+                <td className="col-action">{cancellable ? <button type="button" className="cancel-btn">Cancel</button>
+                  : <span style={{ color: 'var(--history-muted-text)', fontSize: 12 }}>—</span>}</td>
+              </tr>);
+            })}</tbody>
+          </table>
+        </div>
       );
       if (tpl === 'table') return (
         <div className="history-table-wrapper history-variant--table">
@@ -2820,7 +2930,7 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
               <tr key={o.id}><td className="col-id"><span className="order-id-text">{o.id}</span>
                 <span className={`status-badge status-${o.status.toLowerCase()}`}>{o.status.toUpperCase()}</span></td>
                 <td className="col-service"><div className="service-name-text">{o.name}</div></td>
-                <td className="col-center">100</td>
+                <td className="col-center col-qty">100</td>
                 <td className="col-charge"><div className="charge-amount">{o.charge || '44.0000'}</div><div className="charge-currency">ETB</div></td></tr>
             ))}</tbody>
           </table>
