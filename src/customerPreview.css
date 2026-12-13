@@ -1092,3 +1092,10 @@
 .cz-phone__screen[data-theme="light"] .history-card,
 .cz-phone__screen[data-theme="light"] .theme-mode-card,
 .cz-phone__screen[data-theme="light"] .theme-mode-card{background:var(--block-bg,#ffffff)!important;color:var(--block-text,#1c1917)!important;border:1px solid var(--block-border,#fed7aa)!important}
+
+/* Social grid never cropped/minimised in simulation, exact customer. */
+.cz-customer .cz-block[data-cz-type="socials"]{height:auto!important;min-height:0!important;overflow:visible!important;zoom:1!important}
+.cz-customer .platform-grid{height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;grid-auto-rows:auto;align-items:start}
+.cz-customer .platform-card{height:auto!important;min-height:0!important;overflow:visible!important}
+.cz-customer .platform-card__icon-wrapper{width:56px!important;height:56px!important;flex:0 0 56px!important}
+.cz-customer .platform-card__label{line-height:1.25!important;overflow:visible!important}

@@ -100,7 +100,7 @@ export interface HeaderCustom {
   customItems: HeaderCustomItem[];
 }
 export interface AppCustomization {
-  appearance?: { mode: ThemePreference; dark: ThemeVariant; light: ThemeVariant };
+  appearance?: { mode: ThemePreference; canonicalMode?: ThemeMode; dark: ThemeVariant; light: ThemeVariant };
   socials: SocialCustom[];
   tabs: TabCustom[];
   news: { mode: NewsMode; label: string; text: string; speed: number };
@@ -338,6 +338,13 @@ function normalizeLayout(input: any, legacy: Omit<AppCustomization, 'layout' | '
     setVisible('more', 'invite', legacy.invite.enabled !== false);
     setVisible('more', 'withdraw', legacy.features.withdraw !== false);
     setVisible('more', 'contact', legacy.features.support !== false);
+    for (const page of PAGE_IDS) {
+      const style = input?.pageStyles?.[page];
+      if (style && typeof style === 'object') {
+        layout.pageStyles[page] = { bg: hexOrEmpty(style.bg), text: hexOrEmpty(style.text),
+          padding: clamp(style.padding, 0, 40, 0), gap: clamp(style.gap, 0, 40, 0) };
+      }
+    }
     return layout;
   }
   for (const page of PAGE_IDS) {
@@ -482,30 +489,9 @@ function isLightHex(hex: string): boolean {
   const [r, g, b] = [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16) / 255);
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.55;
 }
-export function recolorVariant(source: AppCustomization, mode: ThemeMode): ThemeVariant {
-  const c = structuredClone(source); delete c.appearance;
-  const light = mode === 'light';
-  const pageBg = light ? '#fff7ed' : '#080d19';
-  const pageText = light ? '#1c1917' : '#ffffff';
-  const cardBg = light ? '#ffffff' : '#101827';
-  const border = light ? '#fdba74' : '#2a3650';
-  const primary = light ? '#b45309' : '#ffd700';
-  const secondary = light ? '#0f766e' : '#00f5d4';
-  for (const page of PAGE_IDS) {
-    c.layout.pageStyles[page] = { ...c.layout.pageStyles[page], bg: pageBg, text: pageText,
-      padding: c.layout.pageStyles[page].padding || 12, gap: c.layout.pageStyles[page].gap || 10 };
-    c.layout.pages[page] = c.layout.pages[page].map(b => ({ ...b,
-      colors: ['header', 'news', 'socials', 'text', 'spacer', 'divider'].includes(b.type)
-        ? { text: pageText, bg: b.type === 'news' ? cardBg : '', border: b.type === 'news' ? border : '', accent: secondary, icon: secondary }
-        : { text: pageText, bg: cardBg, border, accent: secondary, icon: secondary } }));
-  }
-  c.tabs = c.tabs.map(t => ({ ...t, bgColor: light ? '#ffedd5' : '#0d1526',
-    textColor: light ? '#57534e' : '#94a3b8', activeColor: light ? '#9a3412' : secondary, iconColor: secondary }));
-  c.socials = c.socials.map(x => ({ ...x, bgColor: cardBg, textColor: pageText, iconColor: secondary }));
-  return { ...c, brandPrimaryColor: primary, brandSecondaryColor: secondary };
-}
+
 export function variantFromCore(c: AppCustomization, primary: string, secondary: string): ThemeVariant {
-  const core = structuredClone(c); delete core.appearance;
+  const core = JSON.parse(JSON.stringify(c)); delete core.appearance;
   return { ...core, brandPrimaryColor: primary, brandSecondaryColor: secondary };
 }
 
@@ -520,7 +506,7 @@ function fillVariantDefaults(v: ThemeVariant, mode: ThemeMode): ThemeVariant {
   const pageText = light ? '#1c1917' : '#ffffff';
   const cardBg = light ? '#ffffff' : '#101827';
   const border = light ? '#fed7aa' : '#2a3650';
-  const accent = light ? '#b45309' : '#ffd700';
+  const accent = light ? '#9a3412' : '#ffd700';
   const icon = light ? '#0f766e' : '#00f5d4';
   for (const page of ['order','history','deposit','more'] as PageId[]) {
     const st = v.layout.pageStyles[page];
@@ -535,57 +521,239 @@ function fillVariantDefaults(v: ThemeVariant, mode: ThemeMode): ThemeVariant {
     }
   }
   v.socials = v.socials.map(x => ({ ...x,
-    bgColor: x.bgColor || (light ? '#fff7ed' : '#101827'),
-    textColor: x.textColor || (isLightHex(x.bgColor || (light ? '#fff7ed' : '#101827')) ? '#1c1917' : '#ffffff') }));
+    bgColor: x.bgColor || (light ? '#ffffff' : '#101827'),
+    textColor: x.textColor || (isLightHex(x.bgColor || (light ? '#ffffff' : '#101827')) ? '#1c1917' : '#ffffff') }));
   v.tabs = v.tabs.map(t => ({ ...t,
     bgColor: t.bgColor || (light ? '#ffffff' : '#0d1526'),
     textColor: t.textColor || (isLightHex(t.bgColor || (light ? '#ffffff' : '#0d1526')) ? '#57534e' : '#94a3b8'),
-    activeColor: t.activeColor || (light ? '#9a3412' : '#00f5d4'),
+    activeColor: t.activeColor || (light ? '#9a3412' : '#ffd700'),
     iconColor: t.iconColor || (light ? '#0f766e' : '#00f5d4') }));
   if (!v.header.name.color) v.header.name.color = pageText;
-  if (!v.header.balance.color) v.header.balance.color = light ? '#78716c' : '#94a3b8';
+  if (!v.header.balance.color) v.header.balance.color = light ? '#57534e' : '#94a3b8';
   if (!v.header.notifications.color) v.header.notifications.color = pageText;
   if (!v.header.notifications.bgColor) v.header.notifications.bgColor = cardBg;
   if (!v.header.search.color) v.header.search.color = icon;
   if (!v.header.search.bgColor) v.header.search.bgColor = cardBg;
   return v;
 }
-function syncDefaultLightDimensions(light: ThemeVariant, dark: ThemeVariant) {
-  for (const page of ['order','history','deposit','more'] as PageId[]) {
-    const ls = light.layout.pageStyles[page]; const ds = dark.layout.pageStyles[page];
-    if (!ls.padding && ds.padding) ls.padding = ds.padding;
-    if (!ls.gap && ds.gap) ls.gap = ds.gap;
-    const used = new Set<number>();
-    for (const b of light.layout.pages[page]) {
-      const idx = dark.layout.pages[page].findIndex((d,i) => !used.has(i) && d.type === b.type);
-      if (idx < 0) continue; used.add(idx);
-      const d = dark.layout.pages[page][idx];
-      const isDefault = b.font === 14 && !b.padding && !b.margin && !b.radius && !b.height;
-      if (isDefault) { b.font=d.font; b.padding=d.padding; b.margin=d.margin; b.radius=d.radius; b.height=d.height; b.width=d.width; }
+
+// ── One canonical customisation, Light/Black is night mode only ─────
+// Structure (socials count/order/visibility, shapes, layout, header,
+// profile button, NEWS, tabs, features, History) and brand/accent hues
+// are shared. A mode switch only transforms surface/text/border
+// contrast. Legacy divergent variants are canonicalised on normalize:
+// core-matching variant wins (core is the last published/edited slot),
+// otherwise the more customised variant wins over an untouched default.
+type Hsl = { h: number; s: number; l: number };
+function hexToHsl(hex: string): Hsl | null {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return null;
+  const [r, g, b] = [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+  if (max === min) return { h: 0, s: 0, l };
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: h * 60, s, l };
+}
+function hslToHex({ h, s, l }: Hsl): string {
+  const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = l - c / 2;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x]
+    : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return '#' + [r, g, b].map(v => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('');
+}
+function luminance(hex: string): number {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return 0;
+  const f = (v: number) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+  return 0.2126 * f(parseInt(m[1].slice(0, 2), 16)) + 0.7152 * f(parseInt(m[1].slice(2, 4), 16))
+    + 0.0722 * f(parseInt(m[1].slice(4, 6), 16));
+}
+function contrast(a: string, b: string): number {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+function surfaceForMode(hex: string, mode: ThemeMode, kind: 'page' | 'card' | 'border' = 'card'): string {
+  if (!hex) return '';
+  const hsl = hexToHsl(hex);
+  if (!hsl) return hex;
+  const light = mode === 'light';
+  // Filled defaults map to the exact opposite defaults (round-trip stable).
+  const defaults: Record<string, string> = light
+    ? { '#080d19': '#fff7ed', '#101827': '#ffffff', '#0d1526': '#ffffff', '#2a3650': '#fed7aa' }
+    : { '#fff7ed': '#080d19', '#ffffff': '#101827', '#fed7aa': '#2a3650' };
+  if (defaults[hex.toLowerCase()]) return defaults[hex.toLowerCase()];
+  // Already the right polarity: keep the admin surface exactly.
+  if (light ? hsl.l >= 0.72 : hsl.l <= 0.32) return hex.toLowerCase();
+  const l = light ? (kind === 'page' ? 0.96 : kind === 'border' ? 0.82 : 0.97)
+    : (kind === 'page' ? 0.06 : kind === 'border' ? 0.28 : 0.10);
+  return hslToHex({ h: hsl.h, s: Math.min(hsl.s, light ? 0.38 : 0.45), l });
+}
+function foregroundForMode(hex: string, bg: string, mode: ThemeMode, min = 4.5): string {
+  if (!hex) return '';
+  const hsl = hexToHsl(hex);
+  if (!hsl || !hexToHsl(bg)) return hex.toLowerCase();
+  const defaults: Record<string, string> = mode === 'light'
+    ? { '#94a3b8': '#57534e', '#ffd700': '#9a3412', '#00f5d4': '#0f766e', '#e2e8f0': '#1c1917' }
+    : { '#57534e': '#94a3b8', '#78716c': '#94a3b8' };
+  if (defaults[hex.toLowerCase()]) return defaults[hex.toLowerCase()];
+  if (contrast(hex, bg) >= min) return hex.toLowerCase();
+  if (hsl.s < 0.08) return mode === 'light' ? '#1c1917' : '#ffffff';
+  let l = hsl.l;
+  for (let i = 0; i < 40; i++) {
+    l += mode === 'light' ? -0.025 : 0.025;
+    if (l <= 0.08 || l >= 0.94) break;
+    const candidate = hslToHex({ ...hsl, l });
+    if (contrast(candidate, bg) >= min) return candidate;
+  }
+  return hslToHex({ ...hsl, l: mode === 'light' ? 0.22 : 0.82 });
+}
+export function canonicalStructure(c: any): any {
+  const stripHeader = (h: any) => JSON.parse(JSON.stringify(h, (k, v) =>
+    ['color', 'bgColor', 'borderColor'].includes(k) ? undefined : v));
+  return {
+    socials: c.socials.map((x: any) => [x.id, x.label, x.icon, x.visible, x.target]),
+    tabs: c.tabs.map((x: any) => [x.id, x.label, x.icon, x.visible, x.font, x.height]),
+    news: c.news, profileButton: c.profileButton, header: stripHeader(c.header),
+    invite: c.invite, shapes: c.shapes, historyTemplate: c.historyTemplate, features: c.features,
+    layout: {
+      orderCustomized: !!c.layout.orderCustomized,
+      pageStyles: Object.fromEntries(Object.entries(c.layout.pageStyles).map(([p, s]: any) => [p, [s.padding, s.gap]])),
+      pages: Object.fromEntries(Object.entries(c.layout.pages).map(([p, blocks]: any) =>
+        [p, blocks.map((b: any) => [b.id, b.type, b.label, b.text, b.url, b.action || '', b.visible,
+          String(b.width), b.height, b.font, b.padding, b.margin, b.radius, b.align])])),
+    },
+  };
+}
+function diffCount(a: any, b: any): number {
+  if (JSON.stringify(a) === JSON.stringify(b)) return 0;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return 1;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  let n = 0;
+  for (const k of keys) n += diffCount(a[k], b[k]);
+  return n;
+}
+function colorFingerprint(c: any): string {
+  return JSON.stringify([
+    c.socials.map((x: any) => [x.textColor, x.iconColor, x.bgColor]),
+    c.tabs.map((x: any) => [x.textColor, x.bgColor, x.activeColor, x.iconColor]),
+    c.header, Object.values(c.layout.pageStyles).map((s: any) => [s.bg, s.text]),
+    Object.values(c.layout.pages).flatMap((blocks: any) => blocks.map((b: any) => b.colors)),
+  ]).toLowerCase();
+}
+export function transformVariantForMode(source: any, sourceMode: ThemeMode, targetMode: ThemeMode,
+  primary: string, secondary: string): ThemeVariant {
+  const c = JSON.parse(JSON.stringify(source));
+  delete c.appearance; delete c.brandPrimaryColor; delete c.brandSecondaryColor;
+  if (sourceMode !== targetMode) {
+    for (const page of ['order', 'history', 'deposit', 'more'] as PageId[]) {
+      const st = c.layout.pageStyles[page];
+      st.bg = surfaceForMode(st.bg, targetMode, 'page');
+      st.text = foregroundForMode(st.text, st.bg || (targetMode === 'light' ? '#fff7ed' : '#080d19'), targetMode);
+      for (const b of c.layout.pages[page]) {
+        b.colors.bg = surfaceForMode(b.colors.bg, targetMode, 'card');
+        b.colors.border = surfaceForMode(b.colors.border, targetMode, 'border');
+        const bg = b.colors.bg || st.bg || (targetMode === 'light' ? '#ffffff' : '#101827');
+        b.colors.text = foregroundForMode(b.colors.text, bg, targetMode);
+        b.colors.accent = foregroundForMode(b.colors.accent, bg, targetMode, 3);
+        b.colors.icon = foregroundForMode(b.colors.icon, bg, targetMode, 3);
+      }
     }
+    const pageBg = c.layout.pageStyles.order.bg || (targetMode === 'light' ? '#fff7ed' : '#080d19');
+    c.socials = c.socials.map((x: any) => {
+      const bg = surfaceForMode(x.bgColor, targetMode, 'card');
+      const against = bg || pageBg;
+      return { ...x, bgColor: bg, textColor: foregroundForMode(x.textColor, against, targetMode),
+        iconColor: foregroundForMode(x.iconColor, against, targetMode, 3) };
+    });
+    c.tabs = c.tabs.map((t: any) => {
+      const bg = surfaceForMode(t.bgColor, targetMode, 'card');
+      const against = bg || pageBg;
+      return { ...t, bgColor: bg, textColor: foregroundForMode(t.textColor, against, targetMode),
+        activeColor: foregroundForMode(t.activeColor, against, targetMode, 3),
+        iconColor: foregroundForMode(t.iconColor, against, targetMode, 3) };
+    });
+    const h = c.header;
+    h.avatar.bgColor = surfaceForMode(h.avatar.bgColor, targetMode, 'card');
+    h.avatar.borderColor = surfaceForMode(h.avatar.borderColor, targetMode, 'border');
+    h.name.color = foregroundForMode(h.name.color, pageBg, targetMode);
+    h.balance.color = foregroundForMode(h.balance.color, pageBg, targetMode);
+    h.verified.bgColor = surfaceForMode(h.verified.bgColor, targetMode, 'card');
+    h.verified.color = foregroundForMode(h.verified.color, h.verified.bgColor || pageBg, targetMode, 3);
+    for (const key of ['notifications', 'search'] as const) {
+      h[key].bgColor = surfaceForMode(h[key].bgColor, targetMode, 'card');
+      h[key].color = foregroundForMode(h[key].color, h[key].bgColor || pageBg, targetMode, 3);
+    }
+    h.profileButtonStyle.bgColor = surfaceForMode(h.profileButtonStyle.bgColor, targetMode, 'card');
+    h.profileButtonStyle.borderColor = surfaceForMode(h.profileButtonStyle.borderColor, targetMode, 'border');
+    h.profileButtonStyle.color = foregroundForMode(h.profileButtonStyle.color,
+      h.profileButtonStyle.bgColor || pageBg, targetMode);
+    h.customItems = h.customItems.map((x: any) => {
+      const bg = surfaceForMode(x.bgColor, targetMode, 'card');
+      return { ...x, bgColor: bg, color: foregroundForMode(x.color, bg || pageBg, targetMode, 3) };
+    });
   }
-  for (const t of light.tabs) {
-    const d = dark.tabs.find(x => x.id === t.id);
-    if (!d) continue;
-    if (t.font === 12 && d.font !== 12) t.font = d.font;
-    if ((!t.height || t.height <= 56) && d.height > t.height) t.height = d.height;
-  }
+  return fillVariantDefaults({ ...c, brandPrimaryColor: primary, brandSecondaryColor: secondary }, targetMode);
+}
+export function recolorVariant(source: AppCustomization, mode: ThemeMode): ThemeVariant {
+  const sourceMode: ThemeMode = isLightHex(source.layout.pageStyles.order.bg) ? 'light' : 'dark';
+  return transformVariantForMode(source, sourceMode, mode,
+    mode === 'light' ? '#b45309' : '#ffd700', mode === 'light' ? '#0f766e' : '#00f5d4');
 }
 
+
 export function normalizeCustomization(input: any): AppCustomization {
-  const core = normalizeCustomizationCore(input);
+  const coreIn = normalizeCustomizationCore(input);
   const appearanceIn = (input && typeof input === 'object' && input.appearance) || {};
   const mode: ThemePreference = ['system', 'dark', 'light'].includes(appearanceIn.mode) ? appearanceIn.mode : 'system';
-  const legacyLight = isLightHex(core.layout.pageStyles.order.bg);
-  const normalizeVariant = (raw: any, fallback: ThemeVariant): ThemeVariant => {
-    if (!raw || typeof raw !== 'object' || !Object.keys(raw).length) return fallback;
+  const has = (raw: any) => !!raw && typeof raw === 'object' && Object.keys(raw).length > 0;
+  const parseVariant = (raw: any, fallbackPrimary: string, fallbackSecondary: string): ThemeVariant => {
     const vc = normalizeCustomizationCore(raw);
-    return variantFromCore(vc, hexOrEmpty(raw.brandPrimaryColor ?? raw.brand_primary_color) || fallback.brandPrimaryColor,
-      hexOrEmpty(raw.brandSecondaryColor ?? raw.brand_secondary_color) || fallback.brandSecondaryColor);
+    return variantFromCore(vc,
+      (hexOrEmpty(raw.brandPrimaryColor ?? raw.brand_primary_color) || fallbackPrimary).toLowerCase(),
+      (hexOrEmpty(raw.brandSecondaryColor ?? raw.brand_secondary_color) || fallbackSecondary).toLowerCase());
   };
-  const dark = fillVariantDefaults(normalizeVariant(appearanceIn.dark, legacyLight ? recolorVariant(core, 'dark') : variantFromCore(core, '#ffd700', '#00f5d4')), 'dark');
-  const light = fillVariantDefaults(normalizeVariant(appearanceIn.light, legacyLight ? variantFromCore(core, '#b45309', '#0f766e') : recolorVariant(core, 'light')), 'light');
-  syncDefaultLightDimensions(light, dark);
-  core.appearance = { mode, dark, light };
-  return core;
+  const coreMode: ThemeMode = isLightHex(coreIn.layout.pageStyles.order.bg) ? 'light' : 'dark';
+  const coreVariant = variantFromCore(coreIn,
+    coreMode === 'light' ? '#b45309' : '#ffd700', coreMode === 'light' ? '#0f766e' : '#00f5d4');
+  const darkRaw = has(appearanceIn.dark) ? parseVariant(appearanceIn.dark, '#ffd700', '#00f5d4') : null;
+  const lightRaw = has(appearanceIn.light) ? parseVariant(appearanceIn.light, '#b45309', '#0f766e') : null;
+  let canonical: ThemeVariant; let canonicalMode: ThemeMode;
+  if (darkRaw && lightRaw) {
+    const coreStruct = JSON.stringify(canonicalStructure(coreIn));
+    const darkStruct = JSON.stringify(canonicalStructure(darkRaw));
+    const lightStruct = JSON.stringify(canonicalStructure(lightRaw));
+    const defaults = canonicalStructure(normalizeCustomizationCore(DEFAULT_CUSTOMIZATION));
+    const darkScore = diffCount(canonicalStructure(darkRaw), defaults);
+    const lightScore = diffCount(canonicalStructure(lightRaw), defaults);
+    if (darkStruct === lightStruct) {
+      // Same structure: stored canonical slot, else core colours, identify
+      // the last edited slot. This keeps normalize round-trip stable.
+      if (appearanceIn.canonicalMode === 'light') { canonical = lightRaw; canonicalMode = 'light'; }
+      else if (appearanceIn.canonicalMode === 'dark') { canonical = darkRaw; canonicalMode = 'dark'; }
+      else {
+        const coreColors = colorFingerprint(coreIn);
+        if (colorFingerprint(lightRaw) === coreColors && colorFingerprint(darkRaw) !== coreColors) {
+          canonical = lightRaw; canonicalMode = 'light';
+        } else { canonical = darkRaw; canonicalMode = 'dark'; }
+      }
+    } else if (darkStruct === coreStruct && lightStruct !== coreStruct
+        && !(darkScore <= 3 && lightScore > darkScore + 3)) {
+      canonical = darkRaw; canonicalMode = 'dark';
+    } else if (lightStruct === coreStruct && darkStruct !== coreStruct
+        && !(lightScore <= 3 && darkScore > lightScore + 3)) {
+      canonical = lightRaw; canonicalMode = 'light';
+    } else if (lightScore > darkScore) { canonical = lightRaw; canonicalMode = 'light'; }
+    else { canonical = darkRaw; canonicalMode = 'dark'; }
+  } else if (darkRaw) { canonical = darkRaw; canonicalMode = 'dark'; }
+  else if (lightRaw) { canonical = lightRaw; canonicalMode = 'light'; }
+  else { canonical = coreVariant; canonicalMode = coreMode; }
+  const primary = canonical.brandPrimaryColor.toLowerCase();
+  const secondary = canonical.brandSecondaryColor.toLowerCase();
+  const dark = transformVariantForMode(canonical, canonicalMode, 'dark', primary, secondary);
+  const light = transformVariantForMode(canonical, canonicalMode, 'light', primary, secondary);
+  const canonicalCore = canonicalMode === 'dark' ? dark : light;
+  const { brandPrimaryColor: _p, brandSecondaryColor: _s, ...coreFields } = canonicalCore as any;
+  return { ...coreFields, appearance: { mode, canonicalMode, dark, light } };
 }
+
