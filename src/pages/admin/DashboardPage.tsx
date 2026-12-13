@@ -147,29 +147,44 @@ export function DashboardPage() {
         </div>
       )}
 
-      {/* Hero */}
+      {/* Hero: money only, like px. No action buttons here;
+          Customization / Broadcast / Withdrawals live in Quick actions below and the sidebar. */}
       <section className="db-hero">
-        <div>
-          <div className="db-hero__eyebrow">{RESELLER_NAME} · reseller {RESELLER_ID} · Admin Dashboard</div>
+        <div className="db-hero__main">
+          <div className="db-hero__eyebrow">{RESELLER_NAME} · reseller {RESELLER_ID} · Money</div>
           <h2 className="db-hero__title">Revenue {fmtETB(revenue)}</h2>
           <p className="db-hero__sub">
-            {fmtNum(stats?.totalUsers)} users · {fmtNum(stats?.totalOrders)} orders ·{' '}
-            {fmtNum(finance?.totalPayingUsers)} paying users
+            Today {fmtETB(finance?.todayRevenue)} · This week {fmtETB(finance?.weeklyRevenue)} ·{' '}
+            This month {fmtETB(finance?.monthlyRevenue)}
             {finance && Number.isFinite(Number(finance.revenueGrowth))
               ? ` · growth ${fmtPct(finance.revenueGrowth)}` : ''}
           </p>
-          <div className="db-hero__actions">
-            <button type="button" className="db-hero__btn" onClick={() => navigate('customization')}>🎨 Customization</button>
-            <button type="button" className="db-hero__btn db-hero__btn--ghost" onClick={() => navigate('broadcast')}>📢 Broadcast</button>
-            <button type="button" className="db-hero__btn db-hero__btn--ghost" onClick={() => navigate('withdrawals')}>
-              💸 Withdrawals{pendingWithdrawals?.length ? ` (${pendingWithdrawals.length} pending)` : ''}
-            </button>
-          </div>
+          <p className="db-hero__sub">
+            {fmtNum(finance?.totalPayingUsers)} paying users · {fmtNum(stats?.totalDeposits)} deposits ·{' '}
+            Provider costs {fmtETB(finance?.providerCosts)} · Total withdrawn {fmtETB(finance?.totalWithdrawn)}
+          </p>
         </div>
-        <div className="db-hero__balance">
-          <span>Reseller balance</span>
-          <b>{fmtETB(balance)}</b>
-          <small>Withdrawable {fmtETB(finance?.withdrawableBalance)}</small>
+        <div className="db-hero__money">
+          <div className="db-hero__balance">
+            <span>Reseller balance</span>
+            <b>{fmtETB(balance)}</b>
+            <small>Withdrawable {fmtETB(finance?.withdrawableBalance)}</small>
+          </div>
+          <div className="db-hero__balance">
+            <span>Total deposit</span>
+            <b>{fmtETB(reseller?.total_deposit)}</b>
+            <small>Customer deposits received</small>
+          </div>
+          <div className="db-hero__balance">
+            <span>Pending withdrawals</span>
+            <b>{pendingWithdrawals ? fmtETB(pendingTotal) : fmtETB(finance?.pendingWithdrawals)}</b>
+            <small>{pendingWithdrawals ? `${fmtNum(pendingWithdrawals.length)} waiting to pay` : 'Waiting to pay'}</small>
+          </div>
+          <div className="db-hero__balance">
+            <span>Profit / Discount</span>
+            <b>{fmtPct(profit)} / {fmtPct(discount)}</b>
+            <small>Discount from profit only</small>
+          </div>
         </div>
       </section>
 
