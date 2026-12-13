@@ -279,6 +279,7 @@ export function CustomizationPage() {
   const [builderTab, setBuilderTab] = useState<'theme' | 'shape' | 'history'>('theme');
   const [selection, setSelection] = useState<Selection>(null);
   const [showHidden, setShowHidden] = useState(false);
+  const [showDisabled, setShowDisabled] = useState(false);
   const [past, setPast] = useState<string[]>([]);
   const [future, setFuture] = useState<string[]>([]);
   const [mismatch, setMismatch] = useState<string | null>(null);
@@ -625,6 +626,7 @@ export function CustomizationPage() {
     section('History colors', a.c.historyColors, b.c.historyColors);
   }
   const changeCount = changedSections.length;
+  const disabledCount = collectDisabledItems(c).length;
 
   // Done = finish editing this element, save the draft on this device,
   // and show it is ready. Nothing goes live until Confirm Publish.
@@ -704,7 +706,12 @@ export function CustomizationPage() {
           <button type="button" className="btn btn--secondary btn--sm" disabled={!past.length} onClick={undo} title="Undo">↩ Undo</button>
           <button type="button" className="btn btn--secondary btn--sm" disabled={!future.length} onClick={redo} title="Redo">↪ Redo</button>
           <button type="button" className="btn btn--secondary btn--sm cz-reset-btn" onClick={() => setConfirmAction('reset')} title="Back to the first original customisation (draft only, Publish to save)">↺ Reset</button>
-          <button type="button" className="btn btn--secondary btn--sm" disabled={!unsaved || publishing} onClick={() => setConfirmAction('discard')}>Discard</button>
+          <button type="button" className={`btn btn--secondary btn--sm cz-disabled-btn${showDisabled ? ' cz-disabled-btn--open' : ''}`}
+            aria-expanded={showDisabled} aria-controls="cz-disabled-drawer"
+            onClick={() => setShowDisabled(v => !v)}
+            title="Disabled features, blocks, socials, tabs and header elements. Enable any of them here, then Publish.">
+            🚫 Disabled <span className="cz-disabled-count" aria-label={`${disabledCount} disabled`}>{disabledCount}</span>
+          </button>
           <button type="button" className="btn btn--primary" disabled={!unsaved || publishing} onClick={() => setConfirmAction('publish')}>
             {publishing ? 'Publishing…' : 'Publish'}
           </button>
@@ -733,6 +740,18 @@ export function CustomizationPage() {
           Restored an unsaved {RESELLER_NAME} draft saved on this device. It is not live.
           Publish to save it for reseller {RESELLER_ID}, or Discard draft to throw it away.
         </div>
+      )}
+
+      {showDisabled && (
+        <section id="cz-disabled-drawer" className="cz-disabled-drawer" aria-label="Disabled list">
+          <div className="cz-disabled-drawer__head">
+            <strong>🚫 Disabled ({disabledCount})</strong>
+            <span>Enable anything here, then Publish. Preview stays below.</span>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => setShowDisabled(false)}>Close</button>
+          </div>
+          <DisabledPanel draft={draft} apply={apply}
+            onOpen={(p, sel) => { if (p) setPage(p); setSelection(sel); setShowDisabled(false); }} />
+        </section>
       )}
 
       <div className="cz-builder">
@@ -965,8 +984,7 @@ export function CustomizationPage() {
                 }}>+ {f.label}</button>
             ))}
           </div>
-          <DisabledPanel draft={draft} apply={apply}
-            onOpen={(p, sel) => { if (p) setPage(p); setSelection(sel); }} />
+          <p className="cz-hint">Disabled anything? Open <strong>🚫 Disabled</strong> in the top toolbar to enable it again.</p>
           <label className="cz-check">
             <input type="checkbox" checked={showHidden} onChange={e => setShowHidden(e.target.checked)} />
             Show disabled blocks as ghosts in simulation (off = disabled stays only in Disabled list)
@@ -1163,14 +1181,7 @@ interface DisabledItem {
   icon?: React.ReactNode; page?: PageId; selection?: Selection;
   enable: (d: Draft) => void; remove?: (d: Draft) => void;
 }
-function DisabledPanel({ draft, apply, onOpen }: {
-  draft: Draft;
-  apply: (fn: (d: Draft) => void, key?: string, canonicalSync?: boolean) => void;
-  onOpen: (page: PageId | null, selection: Selection) => void;
-}) {
-  const c = draft.c;
-  const [query, setQuery] = useState('');
-  const [kind, setKind] = useState<'all' | DisabledKind>('all');
+function collectDisabledItems(c: Draft['c']): DisabledItem[] {
   const items: DisabledItem[] = [];
 
   for (const p of PAGE_IDS) {
@@ -1245,6 +1256,16 @@ function DisabledPanel({ draft, apply, onOpen }: {
     items.push({ key: `feature:${f.key}`, kind: 'feature', name: f.name, meta: 'Feature switch', enable: f.enable });
   }
 
+  return items;
+}
+function DisabledPanel({ draft, apply, onOpen }: {
+  draft: Draft;
+  apply: (fn: (d: Draft) => void, key?: string, canonicalSync?: boolean) => void;
+  onOpen: (page: PageId | null, selection: Selection) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<'all' | DisabledKind>('all');
+  const items = collectDisabledItems(draft.c);
   const q = query.trim().toLowerCase();
   const shown = items.filter(i =>
     (kind === 'all' || i.kind === kind)
@@ -1252,13 +1273,10 @@ function DisabledPanel({ draft, apply, onOpen }: {
 
   return (
     <section id="cz-disabled-list" aria-label="Disabled list">
-      <h3 className="cz-panel__title" style={{ marginTop: 18 }}>
-        🚫 Disabled list ({items.length})
-      </h3>
       <p className="cz-hint">
-        Disabled elements are removed from the customer app and simulation for this{' '}
-        {draft.editingMode === 'dark' ? 'Black' : 'Light'} theme. Enable any of them here
-        whenever you want, then Publish to save for {RESELLER_NAME}.
+        Disabled elements are removed from the customer app and simulation in both
+        Light and Black. Enable any of them here whenever you want, then Publish
+        to save for {RESELLER_NAME}.
       </p>
       <div className="cz-disabled-tools">
         <input className="form-input" type="search" value={query} placeholder="Search disabled…"
