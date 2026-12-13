@@ -233,7 +233,7 @@ export function CustomizationPage() {
   const [mismatch, setMismatch] = useState<string | null>(null);
   const [restoredDraft, setRestoredDraft] = useState(false);
   const [readyToPublish, setReadyToPublish] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<'publish' | 'discard' | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'publish' | 'discard' | 'reset' | null>(null);
   const [appliedTemplate, setAppliedTemplate] = useState('');
   const [preview, setPreview] = useState<PreviewData>(SAMPLE_PREVIEW);
   const liveRef = useRef<Draft | null>(null);
@@ -333,6 +333,23 @@ export function CustomizationPage() {
   useEffect(() => () => {
     const saved = liveRef.current;
     if (saved) applyBrandTheme(saved.primary, saved.secondary);
+  }, []);
+
+  // Keyboard-safe visible height: when the phone keyboard opens, the
+  // preview shrinks and the editor sheet stays above the keyboard
+  // instead of the edited block disappearing under it.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => document.documentElement.style.setProperty('--cz-vvh', `${Math.round(vv.height)}px`);
+    update();
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+      document.documentElement.style.removeProperty('--cz-vvh');
+    };
   }, []);
 
   // Autosave the unsaved draft under this reseller's scoped key only.
@@ -489,13 +506,25 @@ export function CustomizationPage() {
     applyBrandTheme(live.primary, live.secondary, false);
     showToast('info', 'Draft discarded. Live customization restored.');
   };
+  // Reset = back to the first original/default customisation, in the
+  // builder draft only. Nothing goes live until Confirm Publish;
+  // Discard (or Undo) brings the live design back before publishing.
   const resetDefaults = () => {
     setAppliedTemplate('');
+    setSelection(null);
+    setConfirmAction(null);
     apply(d => {
-      const template = CUSTOMIZATION_TEMPLATES.find(t => t.mode === d.editingMode)!;
-      const result = applyCustomizationTemplate(structuredClone(DEFAULT_CUSTOMIZATION), template);
-      d.c = result.c; d.primary = result.primary; d.secondary = result.secondary;
+      const fresh = draftFromCustomization(
+        normalizeCustomization(structuredClone(DEFAULT_CUSTOMIZATION)),
+        DEFAULT_BRAND_PRIMARY, DEFAULT_BRAND_SECONDARY);
+      d.variants = fresh.variants;
+      d.canonicalMode = fresh.canonicalMode;
+      d.defaultMode = 'system';
+      const current = fresh.variants[d.editingMode];
+      d.c = structuredClone(current.c);
+      d.primary = current.primary; d.secondary = current.secondary;
     });
+    showToast('info', 'Reset to original in the builder. Not live yet: Publish to save, Discard to go back.');
   };
   // Templates change the draft only (undoable, autosaved locally per
   // reseller). They carry no profit/discount/balance fields at all.
@@ -561,8 +590,49 @@ export function CustomizationPage() {
     if (await publish()) setConfirmAction(null);
   };
 
+  // Shared by the phone simulation and the editor sheet below it, so
+  // sliders in the sheet update the preview above in real time.
+  const simActions: InlineActions = {
+    apply,
+    patchBlock: (id, fn, key) => patchBlock(id, fn, key),
+    patchTab: (id, fn, key) => apply(d => { const t = d.c.tabs.find(x => x.id === id); if (t) fn(t); }, key),
+    patchSocial: (id, fn, key) => apply(d => { const x = d.c.socials.find(y => y.id === id); if (x) fn(x); }, key),
+    onMoveBlock: (id, dir) => apply(d => {
+      const list = d.c.layout.pages[page];
+      d.c.layout.pages[page] = move(list, list.findIndex(b => b.id === id), dir);
+      if (page === 'order') d.c.layout.orderCustomized = true;
+    }),
+    onDuplicateBlock: id => {
+      const src = blocks.find(b => b.id === id); if (!src) return;
+      const copy = structuredClone(src);
+      copy.id = `${src.type}-${Math.random().toString(36).slice(2, 9)}`;
+      copy.label = `${src.label} copy`;
+      apply(d => {
+        const list = d.c.layout.pages[page];
+        list.splice(list.findIndex(b => b.id === id) + 1, 0, copy);
+      });
+      setSelection({ kind: 'block', page, id: copy.id });
+    },
+    onRemoveBlock: id => {
+      apply(d => {
+        const b = d.c.layout.pages[page].find(x => x.id === id);
+        if (!b) return;
+        if (b.type === 'theme') b.visible = true;
+        else if (isCustomBlock(b.type)) d.c.layout.pages[page] = d.c.layout.pages[page].filter(x => x.id !== id);
+        else b.visible = false;
+      });
+      setSelection(null);
+    },
+    onAddBlock: (type, label) => {
+      const b = makeBlock(page, type, label);
+      apply(d => { d.c.layout.pages[page].push(b); });
+      setSelection({ kind: 'block', page, id: b.id });
+    },
+    onSelectElement: id => setSelection({ kind: 'element', id }),
+  };
+
   return (
-    <div className="cz">
+    <div className={`cz${selection ? ' cz--editing' : ''}`}>
       {/* Toolbar */}
       <div className="cz-toolbar">
         <div>
@@ -579,8 +649,8 @@ export function CustomizationPage() {
           </span>
           <button type="button" className="btn btn--secondary btn--sm" disabled={!past.length} onClick={undo} title="Undo">↩ Undo</button>
           <button type="button" className="btn btn--secondary btn--sm" disabled={!future.length} onClick={redo} title="Redo">↪ Redo</button>
-          <button type="button" className="btn btn--secondary btn--sm" onClick={resetDefaults}>Reset to default</button>
-          <button type="button" className="btn btn--secondary btn--sm" disabled={!unsaved || publishing} onClick={discard}>Reset to live</button>
+          <button type="button" className="btn btn--secondary btn--sm cz-reset-btn" onClick={() => setConfirmAction('reset')} title="Back to the first original customisation (draft only, Publish to save)">↺ Reset</button>
+          <button type="button" className="btn btn--secondary btn--sm" disabled={!unsaved || publishing} onClick={() => setConfirmAction('discard')}>Discard draft</button>
           <button type="button" className="btn btn--primary" disabled={!unsaved || publishing} onClick={() => setConfirmAction('publish')}>
             {publishing ? 'Publishing…' : `Confirm Publish for ${RESELLER_NAME}`}
           </button>
@@ -607,14 +677,14 @@ export function CustomizationPage() {
       {restoredDraft && unsaved && (
         <div className="cz-warning">
           Restored an unsaved {RESELLER_NAME} draft saved on this device. It is not live.
-          Publish to save it for reseller {RESELLER_ID}, or Reset to live to throw it away.
+          Publish to save it for reseller {RESELLER_ID}, or Discard draft to throw it away.
         </div>
       )}
 
       <div className="cz-builder">
         <div className="cz-preview-sticky">
         {/* Center: phone simulation */}
-        <section className="cz-stage">
+        <section className={`cz-stage${selection ? ' cz-stage--editing' : ''}`}>
           <div className="cz-pageswitch" role="tablist" aria-label="Simulation page">
             {PAGE_IDS.map(p => (
               <button key={p} type="button" role="tab" aria-selected={page === p}
@@ -638,43 +708,14 @@ export function CustomizationPage() {
             }}
             onDragOver={id => { if (dragRef.current) reorderBlock(dragRef.current.id, id, false); }}
             onDragEnd={() => { dragRef.current = null; }}
-            apply={apply}
-            patchBlock={(id, fn, key) => patchBlock(id, fn, key)}
-            patchTab={(id, fn, key) => apply(d => { const t = d.c.tabs.find(x => x.id === id); if (t) fn(t); }, key)}
-            patchSocial={(id, fn, key) => apply(d => { const x = d.c.socials.find(y => y.id === id); if (x) fn(x); }, key)}
-            onMoveBlock={(id, dir) => apply(d => {
-              const list = d.c.layout.pages[page];
-              d.c.layout.pages[page] = move(list, list.findIndex(b => b.id === id), dir);
-              if (page === 'order') d.c.layout.orderCustomized = true;
-            })}
-            onDuplicateBlock={id => {
-              const src = blocks.find(b => b.id === id); if (!src) return;
-              const copy = structuredClone(src);
-              copy.id = `${src.type}-${Math.random().toString(36).slice(2, 9)}`;
-              copy.label = `${src.label} copy`;
-              apply(d => {
-                const list = d.c.layout.pages[page];
-                list.splice(list.findIndex(b => b.id === id) + 1, 0, copy);
-              });
-              setSelection({ kind: 'block', page, id: copy.id });
-            }}
-            onRemoveBlock={id => {
-              apply(d => {
-                const b = d.c.layout.pages[page].find(x => x.id === id);
-                if (!b) return;
-                if (b.type === 'theme') b.visible = true; // always on: customers need Light/Black choice
-                else if (isCustomBlock(b.type)) d.c.layout.pages[page] = d.c.layout.pages[page].filter(x => x.id !== id);
-                else b.visible = false; // delete from customer; restore from library
-              });
-              setSelection(null);
-            }}
-            onAddBlock={(type, label) => {
-              const b = makeBlock(page, type, label);
-              apply(d => { d.c.layout.pages[page].push(b); });
-              setSelection({ kind: 'block', page, id: b.id });
-            }}
+            {...simActions}
           />
-          <p className="cz-hint" style={{ textAlign: 'center' }}>
+          {/* Editor sheet sits BELOW the phone in normal flow, never over
+              it: the edited block stays visible in the preview above
+              while sliders/inputs change it live. */}
+          <InlineToolbar draft={draft} page={page} selection={selection} actions={simActions}
+            onClose={() => setSelection(null)} />
+          <p className="cz-hint cz-stage__hint" style={{ textAlign: 'center' }}>
 {preview.live
               ? `Live preview as ${preview.name} — your own bot account data. Edit directly inside the phone, Publish saves for this reseller.`
               : 'Sample preview (your bot account data loads inside Telegram). Edit directly inside the phone, Publish saves for this reseller.'}
@@ -1002,10 +1043,10 @@ export function CustomizationPage() {
 
       {confirmAction && (
         <div className="cz-confirm-overlay" role="dialog" aria-modal="true"
-          aria-label={confirmAction === 'publish' ? 'Confirm publish' : 'Confirm discard'}
+          aria-label={confirmAction === 'publish' ? 'Confirm publish' : confirmAction === 'reset' ? 'Confirm reset' : 'Confirm discard'}
           onClick={() => !publishing && setConfirmAction(null)}>
           <div className="cz-confirm" onClick={e => e.stopPropagation()}>
-            <h3>{confirmAction === 'publish' ? 'Confirm Publish?' : 'Discard unsaved changes?'}</h3>
+            <h3>{confirmAction === 'publish' ? 'Confirm Publish?' : confirmAction === 'reset' ? 'Reset to original?' : 'Discard unsaved changes?'}</h3>
             {confirmAction === 'publish' ? (
               <>
                 <p>Publish {changeCount} changed section{changeCount === 1 ? '' : 's'} for <strong>{RESELLER_NAME}</strong> ({RESELLER_ID})?
@@ -1017,6 +1058,11 @@ export function CustomizationPage() {
                   </ul>
                 )}
               </>
+            ) : confirmAction === 'reset' ? (
+              <p>Go back to the first original/default customization in the builder?
+                This replaces your current design in the draft only. Customers keep seeing
+                the live design until you Confirm Publish, and Discard or Undo brings the
+                live design back before you publish.</p>
             ) : (
               <p>Throw away {changeCount} unsaved changed section{changeCount === 1 ? '' : 's'} and go back to the live {RESELLER_NAME} customization? This cannot be undone.</p>
             )}
@@ -1027,6 +1073,8 @@ export function CustomizationPage() {
                 <button type="button" className="btn btn--primary" disabled={publishing} onClick={confirmPublish}>
                   {publishing ? 'Publishing…' : '✓ Yes, Publish live'}
                 </button>
+              ) : confirmAction === 'reset' ? (
+                <button type="button" className="btn btn--primary" onClick={resetDefaults}>↺ Yes, Reset to original</button>
               ) : (
                 <button type="button" className="btn btn--primary" onClick={discard}>Yes, Discard</button>
               )}
@@ -1599,7 +1647,7 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
       <option value="search">Search</option>
     </>);
     return (
-      <div className="cz-inline" onClick={stop} onPointerDown={stop}>
+      <div className="cz-inline cz-inline--sheet" onClick={stop} onPointerDown={stop} onFocus={e => { const t = e.target as HTMLElement; window.setTimeout(() => t.scrollIntoView({ block: 'nearest' }), 60); }}>
         <div className="cz-inline__head"><b>{title}</b>
           <span>
             <button type="button" title={identityEl ? 'Move up in name/balance group' : 'Move left in header'}
@@ -1797,7 +1845,7 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
     const i = c.tabs.findIndex(t => t.id === tab.id);
     const patch = (fn: (t: typeof tab) => void, key?: string) => actions.patchTab(tab.id, fn, key);
     return (
-      <div className="cz-inline" onClick={stop} onPointerDown={stop}>
+      <div className="cz-inline cz-inline--sheet" onClick={stop} onPointerDown={stop} onFocus={e => { const t = e.target as HTMLElement; window.setTimeout(() => t.scrollIntoView({ block: 'nearest' }), 60); }}>
         <div className="cz-inline__head"><b>Tab: {tab.label}</b>
           <span>
             <button type="button" title="Move tab left" onClick={() => actions.apply(d => { d.c.tabs = move(d.c.tabs, i, -1); })}>←</button>
@@ -1841,7 +1889,7 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
     const i = c.socials.findIndex(s => s.id === social.id);
     const patch = (fn: (s: typeof social) => void, key?: string) => actions.patchSocial(social.id, fn, key);
     return (
-      <div className="cz-inline" onClick={stop} onPointerDown={stop}>
+      <div className="cz-inline cz-inline--sheet" onClick={stop} onPointerDown={stop} onFocus={e => { const t = e.target as HTMLElement; window.setTimeout(() => t.scrollIntoView({ block: 'nearest' }), 60); }}>
         <div className="cz-inline__head"><b>Social: {social.label}</b>
           <span>
             <button type="button" title="Move left" onClick={() => actions.apply(d => { d.c.socials = move(d.c.socials, i, -1); })}>←</button>
@@ -1881,7 +1929,7 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
   const custom = isCustomBlock(block.type);
   const hasText = custom || ['news', 'invite', 'verify', 'promote', 'contact', 'terms'].includes(block.type);
   return (
-    <div className="cz-inline" onClick={stop} onPointerDown={stop}>
+    <div className="cz-inline cz-inline--sheet" onClick={stop} onPointerDown={stop} onFocus={e => { const t = e.target as HTMLElement; window.setTimeout(() => t.scrollIntoView({ block: 'nearest' }), 60); }}>
       <div className="cz-inline__head"><b>{block.label}</b>
         <span>
           <button type="button" title="Move up" onClick={() => actions.onMoveBlock(block.id, -1)}>↑</button>
@@ -2021,6 +2069,29 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
   const [addOpen, setAddOpen] = useState(false);
   const [simSheet, setSimSheet] = useState<null | 'category' | 'service' | 'search' | 'notifications' | 'verify' | 'withdraw'>(null);
   const screenRef = useRef<HTMLDivElement>(null);
+
+  // Keep the edited block visible: when selection changes (or the editor
+  // sheet shrinks the preview), scroll it to the centre of the phone
+  // screen instead of leaving it under the editor / footer.
+  useEffect(() => {
+    if (!selection) return;
+    const timer = window.setTimeout(() => {
+      const screen = screenRef.current;
+      if (!screen) return;
+      const selector = selection.kind === 'block' ? `[data-cz-block="${selection.id}"]`
+        : selection.kind === 'social' ? `[data-cz-social="${selection.id}"]`
+        : selection.kind === 'element' ? `[data-cz-element="${selection.id}"]`
+        : null;
+      const el = selector ? screen.querySelector(selector) as HTMLElement | null : null;
+      if (!el) return;
+      const screenRect = screen.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      const top = screen.scrollTop + (elRect.top - screenRect.top)
+        - Math.max(0, (screen.clientHeight - elRect.height) / 2);
+      screen.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [selection, page]);
 
   const startResize = (e: React.PointerEvent, block: LayoutBlock, mode: 'width' | 'height' | 'both') => {
     e.preventDefault(); e.stopPropagation();
@@ -2256,9 +2327,6 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
         );
       })()}
 
-      <InlineToolbar draft={draft} page={page} selection={selection} actions={actions}
-        onClose={onClearSelection} />
-
       <nav className="cz-tabbar cz-customer" aria-label="Customer bottom tabs" style={{
         background: visibleTabs.find(t => t.bgColor)?.bgColor || (isLightColor(style.bg || '#080d19') ? '#ffffff' : 'rgba(9,13,22,.92)'),
         borderTop: `1px solid ${isLightColor(style.bg || '#080d19') ? 'rgba(120,53,15,.18)' : 'rgba(255,255,255,.08)'}`, backdropFilter: 'blur(16px)',
@@ -2370,6 +2438,7 @@ function BlockMock({ block: b, draft, preview, selection, onSelectSocial, action
       const h = c.header;
       const sel = (eid: string) => selection?.kind === 'element' && selection.id === eid;
       const elProps = (eid: string, title: string) => ({
+        'data-cz-element': eid,
         className: `cz-header-el${sel(eid) ? ' cz-header-el--selected' : ''}`,
         title: `${title} — tap to edit, move, resize or delete`,
         onClick: selectElement(eid),
