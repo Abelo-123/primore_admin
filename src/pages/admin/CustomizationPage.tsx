@@ -936,9 +936,9 @@ export function CustomizationPage() {
       <section className="cz-templates" aria-label="History colors">
         <div className="cz-templates__head">
           <h3>🎨 History colors · both modes</h3>
-          <p>Empty follows theme brand/page colors. Set a color to override it in every History template. Light/Black only changes surface contrast.</p>
+          <p>Empty uses calm natural History colors, not dominant brand red. Set a color to override it in every History template. Light/Black changes only surface contrast.</p>
         </div>
-        <HistoryColorsEditor colors={c.historyColors} primary={draft.primary} secondary={draft.secondary}
+        <HistoryColorsEditor colors={c.historyColors} primary={draft.primary} secondary={draft.secondary} mode={draft.editingMode}
           patch={(key, v) => apply(d => { d.c.historyColors[key] = v; }, `history-color-${key}`)}
           reset={() => apply(d => { d.c.historyColors = { ...DEFAULT_HISTORY_COLORS }; })} />
       </section>
@@ -1003,7 +1003,7 @@ export function CustomizationPage() {
           {selectedBlock && (
             <BlockInspector
               block={selectedBlock} page={page}
-              historyColors={c.historyColors} primary={draft.primary} secondary={draft.secondary}
+              historyColors={c.historyColors} primary={draft.primary} secondary={draft.secondary} mode={draft.editingMode}
               patchHistoryColor={(key, v) => apply(d => { d.c.historyColors[key] = v; }, `history-color-${key}`)}
               resetHistoryColors={() => apply(d => { d.c.historyColors = { ...DEFAULT_HISTORY_COLORS }; })}
               patch={(fn, key) => patchBlock(selectedBlock.id, fn, key)}
@@ -1427,11 +1427,11 @@ const HISTORY_COLOR_FIELDS: { key: keyof HistoryColors; label: string }[] = [
   { key: 'searchFocus', label: 'Search focus' }, { key: 'filterActiveBg', label: 'Filter active background' },
   { key: 'filterActiveText', label: 'Filter active text' },
 ];
-function HistoryColorsEditor({ colors, primary, secondary, patch, reset, compact = false }: {
-  colors: HistoryColors; primary: string; secondary: string;
+function HistoryColorsEditor({ colors, primary, secondary, mode, patch, reset, compact = false }: {
+  colors: HistoryColors; primary: string; secondary: string; mode: ThemeMode;
   patch: (key: keyof HistoryColors, v: string) => void; reset: () => void; compact?: boolean;
 }) {
-  const vars = historyColorCssVars(colors, primary, secondary);
+  const vars = historyColorCssVars(colors, primary, secondary, mode);
   const preview: Record<string, string> = {
     cardBg: vars['--history-card-bg'], headerBg: vars['--history-header-bg'],
     headerText: vars['--history-header-text'], rowText: vars['--history-row-text'],
@@ -1449,20 +1449,20 @@ function HistoryColorsEditor({ colors, primary, secondary, patch, reset, compact
       <div className={compact ? 'cz-inline__colors' : undefined}>
         {HISTORY_COLOR_FIELDS.map(f => compact
           ? <MiniColor key={f.key} label={f.label} value={colors[f.key]} onChange={v => patch(f.key, v)} />
-          : <ColorField key={f.key} label={`${f.label}${colors[f.key] ? '' : ` (theme: ${preview[f.key]})`}`}
+          : <ColorField key={f.key} label={`${f.label}${colors[f.key] ? '' : ` (natural: ${preview[f.key]})`}`}
               value={colors[f.key]} onChange={v => patch(f.key, v)} />)}
       </div>
       <button type="button" className="btn btn--secondary btn--sm" onClick={reset}>
-        Reset History colors to theme
+        Reset History colors to natural
       </button>
     </div>
   );
 }
 
-function BlockInspector({ block, page, patch, onDuplicate, onRemove, onMove, historyColors, primary, secondary, patchHistoryColor, resetHistoryColors }: {
+function BlockInspector({ block, page, patch, onDuplicate, onRemove, onMove, historyColors, primary, secondary, mode, patchHistoryColor, resetHistoryColors }: {
   block: LayoutBlock; page: PageId; patch: Patch<LayoutBlock>;
   onDuplicate: () => void; onRemove: () => void; onMove: (dir: -1 | 1) => void;
-  historyColors: HistoryColors; primary: string; secondary: string;
+  historyColors: HistoryColors; primary: string; secondary: string; mode: ThemeMode;
   patchHistoryColor: (key: keyof HistoryColors, v: string) => void; resetHistoryColors: () => void;
 }) {
   const custom = isCustomBlock(block.type);
@@ -1532,8 +1532,8 @@ function BlockInspector({ block, page, patch, onDuplicate, onRemove, onMove, his
       )}
       {page === 'history' && ['orders', 'search', 'filters'].includes(block.type) && (
         <>
-          <h4 className="cz-subhead">History colors (empty = theme)</h4>
-          <HistoryColorsEditor colors={historyColors} primary={primary} secondary={secondary}
+          <h4 className="cz-subhead">History colors (empty = natural)</h4>
+          <HistoryColorsEditor colors={historyColors} primary={primary} secondary={secondary} mode={mode}
             patch={patchHistoryColor} reset={resetHistoryColors} />
         </>
       )}
@@ -2351,8 +2351,8 @@ function InlineToolbar({ draft, page, selection, actions, onClose }: {
       )}
       {page === 'history' && ['orders', 'search', 'filters'].includes(block.type) && (
         <div className="cz-inline__special">
-          <b>History colors · empty follows theme</b>
-          <HistoryColorsEditor compact colors={c.historyColors} primary={draft.primary} secondary={draft.secondary}
+          <b>History colors · empty uses natural colors</b>
+          <HistoryColorsEditor compact colors={c.historyColors} primary={draft.primary} secondary={draft.secondary} mode={draft.editingMode}
             patch={(key, v) => actions.apply(d => { d.c.historyColors[key] = v; }, `history-color-${key}`)}
             reset={() => actions.apply(d => { d.c.historyColors = { ...DEFAULT_HISTORY_COLORS }; })} />
         </div>
@@ -2520,7 +2520,7 @@ function PhoneSimulation({ draft, preview, page, showHidden, selection, missingF
         ['--sim-border' as any]: isLightColor(style.bg || '#080d19') ? 'rgba(120,53,15,.20)' : 'rgba(255,255,255,.12)',
         ['--brand-primary' as any]: draft.primary,
         ['--brand-secondary' as any]: draft.secondary,
-        ...historyColorCssVars(c.historyColors, draft.primary, draft.secondary),
+        ...historyColorCssVars(c.historyColors, draft.primary, draft.secondary, draft.editingMode),
         ...shapeCssVars(c.shapes),
         ['--brand-primary-text' as any]: readableTextOn(draft.primary),
         ['--brand-secondary-text' as any]: readableTextOn(draft.secondary),
