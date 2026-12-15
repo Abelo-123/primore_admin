@@ -237,6 +237,10 @@ export interface AdminSettings {
   reseller_balance?: string;
   total_deposit?: string;
   discount_percent: string;
+  effective_discount_percent?: string | number;
+  max_discount_percent?: string | number;
+  discount_capped?: boolean;
+  discount_label?: string;
   holiday_name: string;
   maintenance_mode: string;
   user_can_order: string;
@@ -285,6 +289,9 @@ export interface ResellerStatus {
   total_deposit: number;
   profit_percent?: number;
   discount_percent?: number;
+  effective_discount_percent?: number;
+  max_discount_percent?: number;
+  discount_label?: string;
   // Legacy internal compatibility only; never show these values in the UI.
   min_rate_multiplier: number;
   rate_multiplier: number;
@@ -769,6 +776,10 @@ export interface Holiday {
   id: number;
   name: string;
   discount_percent: number;
+  effective_discount_percent?: number;
+  max_discount_percent?: number | null;
+  discount_capped?: boolean;
+  discount_label?: string;
   status: 'active' | 'inactive' | 'scheduled' | string;
   start_date: string | null;
   end_date: string | null;

@@ -278,6 +278,12 @@ export async function logInitData(initData: string): Promise<{ success: boolean 
 export interface AppSettings {
     rateMultiplier: number;
     discountPercent: number;
+    effectiveDiscountPercent?: number;
+    effective_discount_percent?: number;
+    maxDiscountPercent?: number;
+    max_discount_percent?: number;
+    profitPercent?: number;
+    adminMargin?: number;
     holidayName: string;
     maintenanceMode: boolean;
     userCanOrder: boolean;
