@@ -113,7 +113,7 @@ export function DashboardPage() {
     { label: 'Revenue', value: fmtETB(revenue), sub: 'Total deposited amount', icon: '📈', page: 'finance' },
     { label: 'Reseller balance', value: fmtETB(balance), sub: `Balance with ${RESELLER_NAME}`, icon: '🏦', page: 'finance' },
     { label: 'Profit %', value: fmtPct(profit), sub: 'Added to your cost', icon: '％', page: 'settings' },
-    { label: 'Discount %', value: fmtPct(discount), sub: 'Taken from profit only', icon: '🏷️', page: 'settings' },
+    { label: 'Discount %', value: fmtPct(discount), sub: 'Real off customer price, capped at cost', icon: '🏷️', page: 'settings' },
     {
       label: 'Pending withdrawals',
       value: pendingWithdrawals ? fmtNum(pendingWithdrawals.length) : fmtETB(finance?.pendingWithdrawals),
@@ -183,7 +183,7 @@ export function DashboardPage() {
           <div className="db-hero__balance">
             <span>Profit / Discount</span>
             <b>{fmtPct(profit)} / {fmtPct(discount)}</b>
-            <small>Discount from profit only</small>
+            <small>Real off customer price, capped at cost</small>
           </div>
         </div>
       </section>

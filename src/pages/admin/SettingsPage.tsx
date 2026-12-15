@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { getAdminToken, getSettings, sendLowBalanceAlertTest, setAdminToken, updateSetting, type AdminSettings } from '../../adminApi';
 import { RESELLER_ID, RESELLER_NAME, serverResellerMismatch } from '../../reseller';
 import { useAdmin } from '../../AdminApp';
+import { effectiveCustomerDiscountPercent, formatDiscountPercent, maxCustomerDiscountPercent } from '../../pricing';
 
 function formatPercent(value: string | number | undefined): string {
   const n = Number(value);
@@ -29,6 +30,12 @@ export function SettingsPage() {
   }
 
   const mismatch = serverResellerMismatch(settings?.reseller_id);
+  const profitPercent = Number(settings?.profit_percent ?? 0);
+  const discountPercent = Number(settings?.discount_percent ?? 0);
+  const maxDiscount = Number(settings?.max_discount_percent ?? maxCustomerDiscountPercent(profitPercent));
+  const effectiveDiscount = Number(settings?.effective_discount_percent ?? effectiveCustomerDiscountPercent(profitPercent, discountPercent));
+  const exampleGross = 5 * (1 + profitPercent / 100);
+  const exampleFinal = Math.max(5, exampleGross * (1 - discountPercent / 100));
 
   async function save(key: string, value: string) {
     if (mismatch) {
@@ -95,8 +102,8 @@ export function SettingsPage() {
         />
 
         <SettingRow
-          label="Discount % (of profit only)"
-          description="Discount taken only from your profit, never from your cost. Customer price cannot go below cost."
+          label="Discount % off customer price"
+          description={`Real percent off the customer price, capped at your profit so price never goes below cost. At Profit ${formatDiscountPercent(profitPercent)}, max real discount is ${formatDiscountPercent(maxDiscount)}; current effective discount is ${formatDiscountPercent(effectiveDiscount)}. Example: cost 5 ETB, customer price ${exampleGross.toFixed(2)} ETB, discount ${formatDiscountPercent(discountPercent)} makes customer pay ${exampleFinal.toFixed(2)} ETB.`}
           type="number"
           value={settings.discount_percent ?? '0'}
           displayValue={formatPercent(settings.discount_percent ?? '0')}

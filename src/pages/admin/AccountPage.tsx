@@ -598,8 +598,9 @@ export function AccountPage() {
             <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--accent)' }}>{fmtPercent(status.profit_percent)}</div>
           </div>
           <div>
-            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4 }}>Discount % (of profit only)</div>
+            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4 }}>Discount % off customer price</div>
             <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--accent)' }}>{fmtPercent(status.discount_percent ?? 0)}</div>
+            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Effective {fmtPercent(status.effective_discount_percent ?? status.discount_percent ?? 0)} · Max {fmtPercent(status.max_discount_percent ?? 0)}</div>
           </div>
           <div style={{ marginLeft: 'auto' }}>
             <button onClick={loadAll} style={{ background: 'rgba(255,255,255,0.06)', border: 'none', color: 'rgba(255,255,255,0.5)', borderRadius: 8, padding: '8px 14px', cursor: 'pointer', fontSize: 13 }}>

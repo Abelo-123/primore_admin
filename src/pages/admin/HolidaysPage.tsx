@@ -10,6 +10,7 @@ import {
   type AdminSettings,
 } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
+import { effectiveCustomerDiscountPercent, formatDiscountPercent, maxCustomerDiscountPercent } from '../../pricing';
 import {
   BackendUnavailable,
   ConfirmModal,
@@ -441,7 +442,7 @@ export function HolidaysPage() {
       } else if (status === 'active') {
         showToast(
           'success',
-          `${payload.name} is now ACTIVE and live to users: ${payload.discount_percent}% OFF`
+          `${payload.name} is now ACTIVE and live to users: ${formatDiscountPercent(effectiveDiscount(Number(payload.discount_percent)))} OFF`
             + (payload.start_date ? `, ${formatDate(payload.start_date)} to ${formatDate(payload.end_date)}` : ''),
         );
       } else {
@@ -595,7 +596,7 @@ export function HolidaysPage() {
           setPropagationWarning(text);
           showToast('error', text);
         } else {
-          showToast('success', `${payload.name} is now ACTIVE and live to users: ${discount}% OFF`);
+          showToast('success', `${payload.name} is now ACTIVE and live to users: ${formatDiscountPercent(effectiveDiscount(discount))} OFF`);
         }
       } else {
         showToast('success', payload.id ? 'Holiday updated' : 'Holiday created');
@@ -609,6 +610,11 @@ export function HolidaysPage() {
   }
 
   const liveDiscount = settings ? parseFloat(String(settings.discount_percent ?? '')) : NaN;
+  const profitPercent = Number(settings?.profit_percent ?? 0);
+  const maxDiscount = Number(settings?.max_discount_percent ?? maxCustomerDiscountPercent(profitPercent));
+  const effectiveDiscount = (discount: number, holiday?: Holiday | null) => Number(
+    holiday?.effective_discount_percent ?? effectiveCustomerDiscountPercent(profitPercent, discount),
+  );
   const filters: Array<{ id: Filter; label: string; count: number }> = [
     { id: 'all', label: 'All', count: cards.length },
     { id: 'ethiopian', label: '🇪🇹 Ethiopian', count: cards.filter(c => c.category === 'ethiopian').length },
@@ -689,7 +695,7 @@ export function HolidaysPage() {
               ● ACTIVE PROMOTION — LIVE TO USERS
             </div>
             <div style={{ fontSize: 19, fontWeight: 800, color: 'var(--text-primary)', marginTop: 2 }}>
-              {activeHoliday.name} · {activeHoliday.discount_percent}% OFF
+              {activeHoliday.name} · {formatDiscountPercent(effectiveDiscount(activeHoliday.discount_percent, activeHoliday))} OFF
             </div>
             <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
               {formatDate(activeHoliday.start_date)} — {formatDate(activeHoliday.end_date)}
@@ -739,7 +745,7 @@ export function HolidaysPage() {
                 {isToday ? '🎉 HAPPENING NOW' : '⏳ NEXT COMING HOLIDAY'}
               </div>
               <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--text-primary)', marginTop: 2 }}>
-                {nextCard.emoji} {nextCard.name} · {nextCard.discount}% OFF
+                {nextCard.emoji} {nextCard.name} · {formatDiscountPercent(effectiveDiscount(nextCard.discount, nextCard.holiday))} OFF
               </div>
               <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
                 {nextOcc.start.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
@@ -852,7 +858,7 @@ export function HolidaysPage() {
                       fontSize: 14, fontWeight: 800, color: 'var(--brand-secondary)',
                       background: 'var(--secondary-glow)', padding: '2px 8px', borderRadius: 6,
                     }}>
-                      {card.discount}% OFF
+                      {formatDiscountPercent(effectiveDiscount(card.discount, card.holiday))} OFF
                     </span>
                   </div>
                   <h3 style={{ fontSize: 16, fontWeight: 700, margin: '0 0 6px', color: 'var(--text-primary)' }}>
@@ -989,7 +995,7 @@ export function HolidaysPage() {
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <span style={{ fontWeight: 800, color: 'var(--brand-secondary)' }}>{card.discount}% OFF</span>
+                    <span style={{ fontWeight: 800, color: 'var(--brand-secondary)' }}>{formatDiscountPercent(effectiveDiscount(card.discount, card.holiday))} OFF</span>
                     {card.holiday ? (
                       <button
                         className={`btn btn--sm ${state === 'active' ? 'btn--secondary' : 'btn--primary'}`}
@@ -1031,7 +1037,7 @@ export function HolidaysPage() {
         >
           <p style={{ marginTop: 0 }}>
             <strong>{confirmActivate.name}</strong> will go live to users at{' '}
-            <strong>{confirmActivate.discount_percent}% OFF</strong>,{' '}
+            <strong>{formatDiscountPercent(effectiveDiscount(confirmActivate.discount_percent, confirmActivate))} OFF</strong>,{' '}
             {formatDate(confirmActivate.start_date)} — {formatDate(confirmActivate.end_date)}.
           </p>
           {confirmActivate.message && <p>Message: {confirmActivate.message}</p>}
@@ -1083,7 +1089,7 @@ export function HolidaysPage() {
               </div>
               <div className="hb-form-grid">
                 <div>
-                  <label className="form-label">Discount rate (%)</label>
+                  <label className="form-label">Discount % off customer price</label>
                   <input
                     type="number" className="form-input" min="0" max="100" required
                     value={editing.discount_percent ?? 15}
@@ -1104,6 +1110,12 @@ export function HolidaysPage() {
                     <option value="custom">⭐ Custom event</option>
                   </select>
                 </div>
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.55 }}>
+                Real percent off the customer price, capped at profit so price never goes below cost.
+                At Profit {formatDiscountPercent(profitPercent)}, max real discount is {formatDiscountPercent(maxDiscount)}.
+                This holiday effective discount: {formatDiscountPercent(effectiveDiscount(Number(editing.discount_percent ?? 0)))} OFF.
+                Example: cost 5 ETB, customer price {(5 * (1 + profitPercent / 100)).toFixed(2)} ETB, customer pays {Math.max(5, 5 * (1 + profitPercent / 100) * (1 - Number(editing.discount_percent ?? 0) / 100)).toFixed(2)} ETB.
               </div>
               <div className="hb-form-grid">
                 <div>
