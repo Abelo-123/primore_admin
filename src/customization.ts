@@ -40,8 +40,8 @@ export interface HistoryColors {
   searchBg: string; searchText: string; searchBorder: string; searchFocus: string;
   filterActiveBg: string; filterActiveText: string;
 }
-// Empty string = follow theme brand/page colours. Explicit admin colours
-// are canonical: shared by Light/Black, only surface contrast transforms.
+// Empty string = calm natural History palette for Light/Black. Explicit
+// admin colours override and are canonical across both modes.
 export const DEFAULT_HISTORY_COLORS: HistoryColors = {
   cardBg:'', headerBg:'', headerText:'', rowText:'', mutedText:'', orderId:'',
   service:'', qty:'', charge:'', statusCancelled:'', statusProcessing:'',
@@ -60,31 +60,51 @@ export function normalizeHistoryColors(raw:any, base:HistoryColors=DEFAULT_HISTO
   for (const k of HISTORY_COLOR_KEYS) out[k]=histColor(r[k] ?? base[k]);
   return out;
 }
-export function historyColorCssVars(colors:HistoryColors|undefined, primary:string, secondary:string):Record<string,string> {
+export function historyColorCssVars(colors:HistoryColors|undefined, primary:string, secondary:string, mode:'dark'|'light'='dark'):Record<string,string> {
   const c=normalizeHistoryColors(colors);
   const p=histColor(primary)||'#ffd700', s=histColor(secondary)||'#00f5d4';
+  // Empty History colours use a calm natural palette, never the dominant
+  // brand/page text colour. Brand is only a small filter/search accent.
+  // Explicit admin colours below always override these defaults.
+  const d = mode==='light' ? {
+    cardBg:'#ffffff', headerBg:'#f3f4f6', headerText:'#374151', rowText:'#111827',
+    mutedText:'#6b7280', orderId:'#0369a1', service:'#111827', qty:'#4b5563',
+    charge:'#15803d', cancelled:'#b91c1c', processing:'#1d4ed8', completed:'#15803d',
+    partial:'#b45309', pending:'#b45309', border:'#e5e7eb', searchBg:'#ffffff',
+    searchText:'#111827', searchBorder:'#d1d5db', link:'#2563eb',
+  } : {
+    cardBg:'#111827', headerBg:'#1f2937', headerText:'#d1d5db', rowText:'#f9fafb',
+    mutedText:'#9ca3af', orderId:'#38bdf8', service:'#f9fafb', qty:'#d1d5db',
+    charge:'#4ade80', cancelled:'#f87171', processing:'#60a5fa', completed:'#4ade80',
+    partial:'#fbbf24', pending:'#fbbf24', border:'#374151', searchBg:'#111827',
+    searchText:'#f9fafb', searchBorder:'#4b5563', link:'#93c5fd',
+  };
+  const rgb=(hex:string)=>{const m=/^#([0-9a-f]{6})$/i.exec(hex);return m?[0,2,4].map(i=>parseInt(m[1].slice(i,i+2),16)/255):[0,0,0];};
+  const lum=(hex:string)=>{const [r,g,b]=rgb(hex).map(v=>v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4));return .2126*r+.7152*g+.0722*b;};
+  const filterBg=c.filterActiveBg||p;
   return {
-    '--history-card-bg': c.cardBg||'var(--page-card,#101827)',
-    '--history-header-bg': c.headerBg||`color-mix(in srgb, ${s} 16%, var(--page-card,#101827))`,
-    '--history-header-text': c.headerText||'var(--page-card-text,#fff)',
-    '--history-row-text': c.rowText||'var(--page-card-text,#fff)',
-    '--history-muted-text': c.mutedText||'var(--page-card-muted,#94a3b8)',
-    '--history-order-id': c.orderId||p,
-    '--history-service': c.service||c.rowText||'var(--page-card-text,#fff)',
-    '--history-qty': c.qty||c.rowText||'var(--page-card-text,#fff)',
-    '--history-charge': c.charge||p,
-    '--history-status-cancelled': c.statusCancelled||'#ff4757',
-    '--history-status-processing': c.statusProcessing||s,
-    '--history-status-completed': c.statusCompleted||s,
-    '--history-status-partial': c.statusPartial||p,
-    '--history-status-pending': c.statusPending||p,
-    '--history-border': c.border||'var(--page-border,rgba(255,255,255,.1))',
-    '--history-search-bg': c.searchBg||c.cardBg||'var(--page-card,#101827)',
-    '--history-search-text': c.searchText||c.rowText||'var(--page-card-text,#fff)',
-    '--history-search-border': c.searchBorder||c.border||'var(--page-border,rgba(255,255,255,.1))',
+    '--history-card-bg': c.cardBg||d.cardBg,
+    '--history-header-bg': c.headerBg||d.headerBg,
+    '--history-header-text': c.headerText||d.headerText,
+    '--history-row-text': c.rowText||d.rowText,
+    '--history-muted-text': c.mutedText||d.mutedText,
+    '--history-order-id': c.orderId||d.orderId,
+    '--history-service': c.service||d.service,
+    '--history-link': d.link,
+    '--history-qty': c.qty||d.qty,
+    '--history-charge': c.charge||d.charge,
+    '--history-status-cancelled': c.statusCancelled||d.cancelled,
+    '--history-status-processing': c.statusProcessing||d.processing,
+    '--history-status-completed': c.statusCompleted||d.completed,
+    '--history-status-partial': c.statusPartial||d.partial,
+    '--history-status-pending': c.statusPending||d.pending,
+    '--history-border': c.border||d.border,
+    '--history-search-bg': c.searchBg||d.searchBg,
+    '--history-search-text': c.searchText||d.searchText,
+    '--history-search-border': c.searchBorder||d.searchBorder,
     '--history-search-focus': c.searchFocus||s,
-    '--history-filter-active-bg': c.filterActiveBg||p,
-    '--history-filter-active-text': c.filterActiveText||'#111827',
+    '--history-filter-active-bg': filterBg,
+    '--history-filter-active-text': c.filterActiveText||(lum(filterBg)>0.35?'#111827':'#ffffff'),
   };
 }
 const SHAPE_CSS:Record<ShapeKind,{radius:string;clip:string}> = {

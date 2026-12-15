@@ -1100,14 +1100,16 @@
 .cz-customer .platform-card__icon-wrapper{width:56px!important;height:56px!important;flex:0 0 56px!important}
 .cz-customer .platform-card__label{line-height:1.25!important;overflow:visible!important}
 
-/* History colours: admin explicit or theme brand/page derived. */
+/* History colours: explicit admin colours or calm natural defaults. */
+.cz-customer .history-filter-row .filter-pill{background:var(--history-card-bg);color:var(--history-row-text);border:1px solid var(--history-border)}
+.cz-customer .history-filter-row .filter-pill--active{background:var(--history-filter-active-bg);color:var(--history-filter-active-text);border-color:transparent}
 .cz-customer .history-table-wrapper,.cz-customer .history-card{background:var(--history-card-bg)!important;color:var(--history-row-text)!important;border:1px solid var(--history-border)!important}
 .cz-customer .history-variant--minimal .history-card{background:transparent!important;border:0!important;border-bottom:1px solid var(--history-border)!important}
 .cz-customer .history-table-new th,.cz-customer .history-table__header{background:var(--history-header-bg)!important;color:var(--history-header-text)!important;border-bottom:1px solid var(--history-border)!important}
 .cz-customer .history-table-new td,.cz-customer .history-table__row{color:var(--history-row-text)!important;border-bottom:1px solid var(--history-border)!important}
 .cz-customer .order-id-text,.cz-customer .history-card__id,.cz-customer .history-table__order-id{color:var(--history-order-id)!important}
 .cz-customer .service-name-text,.cz-customer .history-card__service,.cz-customer .history-table__service-name{color:var(--history-service)!important}
-.cz-customer .service-link-text,.cz-customer .history-table__link{color:var(--history-service)!important;opacity:.85}
+.cz-customer .service-link-text,.cz-customer .history-table__link{color:var(--history-link)!important;text-decoration:underline;text-underline-offset:2px}
 .cz-customer .col-qty,.cz-customer .history-qty{color:var(--history-qty)!important;font-weight:700}
 .cz-customer .charge-amount,.cz-customer .charge-currency,.cz-customer .history-card__charge{color:var(--history-charge)!important}
 .cz-customer .history-card__meta,.cz-customer .col-date,.cz-customer .empty-state{color:var(--history-muted-text)!important}
