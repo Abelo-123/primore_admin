@@ -10,6 +10,7 @@ import {
     getInitDataString,
 } from '../helpers/telegram';
 import * as api from '../api';
+import { effectiveCustomerDiscountPercent } from '../pricing';
 
 interface AppState {
     user: UserProfile | null;
@@ -168,7 +169,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 console.log('Settings loaded:', settingsData);
                 _setSettings({
                     rateMultiplier: settingsData.rateMultiplier || 1,
-                    discountPercent: settingsData.discountPercent || 0,
+                    discountPercent: Number(settingsData.effectiveDiscountPercent ?? settingsData.effective_discount_percent ?? effectiveCustomerDiscountPercent(Number(settingsData.profitPercent ?? settingsData.adminMargin ?? 0), Number(settingsData.discountPercent || 0))),
                     holidayName: settingsData.holidayName || '',
                     maintenanceMode: settingsData.maintenanceMode || false,
                     userCanOrder: settingsData.userCanOrder !== false,
