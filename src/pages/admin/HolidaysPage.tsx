@@ -81,6 +81,21 @@ function dateOnly(val: unknown): string {
   return s === 'null' || s === 'undefined' ? '' : s;
 }
 
+function eatDateOnly(val: unknown, utcVal?: unknown): string {
+  // Backend returns start_date/end_date already in Africa/Addis_Ababa and
+  // start_at_utc/end_at_utc in UTC. Compare calendar dates in EAT, never
+  // by slicing a UTC timestamp (which shifts the day near midnight).
+  const direct = dateOnly(val);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(direct)) return direct;
+  const raw = utcVal || val;
+  if (!raw) return '';
+  const d = new Date(String(raw));
+  if (Number.isNaN(d.getTime())) return direct;
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Addis_Ababa', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(d);
+}
+
 function formatDate(val: unknown): string {
   const str = dateOnly(val);
   if (!str) return 'Anytime';
@@ -377,23 +392,36 @@ export function HolidaysPage() {
     freshSettings: AdminSettings | null,
     payload: Partial<Holiday>,
   ): string {
-    const row = rows.find(r => r.id === payload.id)
-      || rows.find(r => normalizeName(r.name || '') === normalizeName(payload.name || ''));
+    const sameName = rows.filter(r => normalizeName(r.name || '') === normalizeName(payload.name || ''));
+    // Newly created holidays have no payload.id yet, and preset/custom rows
+    // can share a name. Verify against the active matching row with the
+    // newest id, not the first inactive duplicate.
+    const row = rows.find(r => payload.id && r.id === payload.id)
+      || sameName
+        .filter(r => payload.status !== 'active' || r.status === 'active')
+        .sort((a, b) => Number(b.id || 0) - Number(a.id || 0))[0]
+      || sameName.sort((a, b) => Number(b.id || 0) - Number(a.id || 0))[0];
     if (!row) return 'the holiday row was not returned by the backend after saving';
     if (payload.status === 'active') {
       if (row.status !== 'active') return `backend still reports status "${row.status}", not active`;
       if (Number(row.discount_percent) !== Number(payload.discount_percent)) {
         return `backend discount is ${row.discount_percent}%, not ${payload.discount_percent}%`;
       }
-      if (dateOnly(payload.start_date) && dateOnly(row.start_date) !== dateOnly(payload.start_date)) {
+      if (dateOnly(payload.start_date) && eatDateOnly(row.start_date, (row as any).start_at_utc) !== dateOnly(payload.start_date)) {
         return 'backend start date does not match the activated dates';
       }
-      if (dateOnly(payload.end_date) && dateOnly(row.end_date) !== dateOnly(payload.end_date)) {
+      if (dateOnly(payload.end_date) && eatDateOnly(row.end_date, (row as any).end_at_utc) !== dateOnly(payload.end_date)) {
         return 'backend end date does not match the activated dates';
       }
       if (!freshSettings) return 'live settings could not be read, so user visibility is unconfirmed';
       const liveDiscount = parseFloat(String(freshSettings.discount_percent ?? ''));
-      const liveName = String(freshSettings.holiday_name || '').trim();
+      const activeHoliday: any = (freshSettings as any).active_holiday;
+      const liveName = String(activeHoliday?.name || freshSettings.holiday_name || '').trim();
+      if ((freshSettings as any).holiday_active === true && activeHoliday
+        && normalizeName(activeHoliday.name || '') === normalizeName(payload.name || '')
+        && Number(activeHoliday.discount_percent) === Number(payload.discount_percent)) {
+        return '';
+      }
       const nameOk = !liveName || normalizeName(liveName) === normalizeName(payload.name || '')
         || normalizeName(payload.name || '').startsWith(normalizeName(liveName));
       const discountOk = Number.isNaN(liveDiscount) || liveDiscount === Number(payload.discount_percent);
@@ -423,7 +451,9 @@ export function HolidaysPage() {
     setPropagationWarning('');
     try {
       // 1) Save the full intended state, not a bare toggle flip.
-      await saveHoliday(payload);
+      const saved: any = await saveHoliday(payload);
+      if (saved?.holiday?.id) payload.id = saved.holiday.id;
+      else if (saved?.id) payload.id = saved.id;
       // 2) Refresh list + live settings and verify propagation.
       let fresh = await fetchAll();
       let warning = propagationCheck(fresh.holidays, fresh.settings, payload);
@@ -584,7 +614,9 @@ export function HolidaysPage() {
     setSaving(true);
     setPropagationWarning('');
     try {
-      await saveHoliday(payload);
+      const saved: any = await saveHoliday(payload);
+      if (saved?.holiday?.id) payload.id = saved.holiday.id;
+      else if (saved?.id) payload.id = saved.id;
       const fresh = await fetchAll();
       setBackendDown(false);
       setShowModal(false);

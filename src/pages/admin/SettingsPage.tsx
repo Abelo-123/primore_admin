@@ -32,8 +32,10 @@ export function SettingsPage() {
   const mismatch = serverResellerMismatch(settings?.reseller_id);
   const profitPercent = Number(settings?.profit_percent ?? 0);
   const discountPercent = Number(settings?.discount_percent ?? 0);
-  const maxDiscount = Number(settings?.max_discount_percent ?? maxCustomerDiscountPercent(profitPercent));
-  const effectiveDiscount = Number(settings?.effective_discount_percent ?? effectiveCustomerDiscountPercent(profitPercent, discountPercent));
+  // Always derive from current profit/discount state. Backend effective/max
+  // fields can lag one save behind in local state after editing.
+  const maxDiscount = maxCustomerDiscountPercent(profitPercent);
+  const effectiveDiscount = effectiveCustomerDiscountPercent(profitPercent, discountPercent);
   const exampleGross = 5 * (1 + profitPercent / 100);
   const exampleFinal = Math.max(5, exampleGross * (1 - discountPercent / 100));
 
@@ -44,10 +46,20 @@ export function SettingsPage() {
     }
     setSaving(key);
     try {
-      await updateSetting(key, value);
+      const saved = await updateSetting(key, value);
       showToast('success', `Setting "${key}" updated`);
       // Update local state
-      setSettings(prev => prev ? { ...prev, [key]: value } : prev);
+      setSettings(prev => prev ? {
+        ...prev,
+        [key]: value,
+        ...(saved.profit_percent !== undefined ? { profit_percent: String(saved.profit_percent) } : {}),
+        ...(saved.discount_percent !== undefined ? { discount_percent: String(saved.discount_percent) } : {}),
+        ...(saved.manual_discount_percent !== undefined ? { manual_discount_percent: saved.manual_discount_percent } : {}),
+        ...(saved.effective_discount_percent !== undefined ? { effective_discount_percent: saved.effective_discount_percent } : {}),
+        ...(saved.max_discount_percent !== undefined ? { max_discount_percent: saved.max_discount_percent } : {}),
+        ...(saved.discount_capped !== undefined ? { discount_capped: saved.discount_capped } : {}),
+        ...(saved.discount_source !== undefined ? { discount_source: saved.discount_source } : {}),
+      } : prev);
       if (key === 'admin_password') {
         const oldToken = getAdminToken();
         const parts = oldToken.split(':');

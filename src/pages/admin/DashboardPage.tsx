@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  getDashboardStats, getFinanceStats, getResellerStatus, getSettings, getWithdrawals,
-  type AdminWithdrawal, type DashboardStats, type FinanceStats, type ResellerStatus,
+  getDashboardStats, getFinanceStats, getResellerStatus, getSettings, getWithdrawals, getResellerWithdrawalHistory,
+  type AdminWithdrawal, type AdminWithdrawalRequest, type DashboardStats, type FinanceStats, type ResellerStatus,
 } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
 import { ExpandableLink } from './OrdersPage';
@@ -26,8 +26,11 @@ interface DashData {
   finance: FinanceStats | null;
   reseller: ResellerStatus | null;
   withdrawals: AdminWithdrawal[] | null;
+  resellerWithdrawals: AdminWithdrawalRequest[] | null;
   profitPercent: string | undefined;
   discountPercent: string | undefined;
+  effectiveDiscountPercent: string | number | undefined;
+  manualDiscountPercent: string | number | undefined;
   serverResellerId: string | undefined;
 }
 
@@ -39,8 +42,8 @@ export function DashboardPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [stats, finance, reseller, withdrawals, settings] = await Promise.allSettled([
-      getDashboardStats(), getFinanceStats(), getResellerStatus(), getWithdrawals(), getSettings(),
+    const [stats, finance, reseller, withdrawals, settings, resellerWithdrawals] = await Promise.allSettled([
+      getDashboardStats(), getFinanceStats(), getResellerStatus(), getWithdrawals(), getSettings(), getResellerWithdrawalHistory(),
     ]);
     const failed: string[] = [];
     const pick = <T,>(r: PromiseSettledResult<T>, label: string): T | null => {
@@ -56,8 +59,11 @@ export function DashboardPage() {
       finance: pick(finance, 'finance stats'),
       reseller: pick(reseller, 'reseller balance'),
       withdrawals: pick(withdrawals, 'withdrawals')?.withdrawals ?? null,
+      resellerWithdrawals: pick(resellerWithdrawals, 'reseller withdrawals')?.withdrawals ?? null,
       profitPercent: s?.profit_percent,
       discountPercent: s?.discount_percent,
+      effectiveDiscountPercent: s?.effective_discount_percent,
+      manualDiscountPercent: s?.manual_discount_percent,
       serverResellerId: s?.reseller_id,
     });
     setErrors(failed);
@@ -65,10 +71,24 @@ export function DashboardPage() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const pendingWithdrawals = useMemo(
-    () => data?.withdrawals?.filter(w => w.status === 'pending') ?? null,
+  const normalizeStatus = (status: unknown) => {
+    const v = String(status || '').trim().toLowerCase().replace(/[ -]/g, '_');
+    if (['pending', 'requested', 'waiting', 'processing', 'in_progress', 'new'].includes(v)) return 'pending';
+    if (['sent', 'paid', 'done', 'completed', 'complete', 'success', 'successful', 'approved'].includes(v)) return 'sent';
+    if (['declined', 'rejected', 'failed', 'cancelled', 'canceled', 'refunded'].includes(v)) return 'declined';
+    return v;
+  };
+  const pendingCustomerWithdrawals = useMemo(
+    () => data?.withdrawals?.filter(w => normalizeStatus(w.status) === 'pending') ?? null,
     [data],
   );
+  const pendingResellerWithdrawals = useMemo(
+    () => data?.resellerWithdrawals?.filter(w => normalizeStatus(w.status) === 'pending') ?? null,
+    [data],
+  );
+  const pendingWithdrawals = pendingCustomerWithdrawals || pendingResellerWithdrawals
+    ? [...(pendingCustomerWithdrawals || []), ...(pendingResellerWithdrawals || [])]
+    : null;
   const pendingTotal = pendingWithdrawals?.reduce((sum, w) => sum + Number(w.amount || 0), 0);
 
   // Order status mix from the recent orders the API returned (labelled as such).
@@ -103,8 +123,9 @@ export function DashboardPage() {
   const { stats, finance, reseller } = data;
   const balance = reseller?.reseller_balance;
   const revenue = finance?.totalRevenue ?? stats?.totalRevenue;
-  const profit = reseller?.profit_percent ?? data.profitPercent;
-  const discount = reseller?.discount_percent ?? data.discountPercent;
+  const profit = data.profitPercent ?? reseller?.profit_percent;
+  const discount = data.discountPercent ?? reseller?.discount_percent;
+  const effectiveDiscount = data.effectiveDiscountPercent ?? reseller?.effective_discount_percent ?? discount;
 
   const cards: { label: string; value: string; sub: string; icon: string; page?: string }[] = [
     { label: 'Total users', value: fmtNum(stats?.totalUsers), sub: 'Registered accounts', icon: '👥', page: 'users' },
@@ -113,7 +134,7 @@ export function DashboardPage() {
     { label: 'Revenue', value: fmtETB(revenue), sub: 'Total deposited amount', icon: '📈', page: 'finance' },
     { label: 'Reseller balance', value: fmtETB(balance), sub: `Balance with ${RESELLER_NAME}`, icon: '🏦', page: 'finance' },
     { label: 'Profit %', value: fmtPct(profit), sub: 'Added to your cost', icon: '％', page: 'settings' },
-    { label: 'Discount %', value: fmtPct(discount), sub: 'Real off customer price, capped at cost', icon: '🏷️', page: 'settings' },
+    { label: 'Discount %', value: fmtPct(effectiveDiscount), sub: Number(discount) !== Number(effectiveDiscount) ? `Requested ${fmtPct(discount)}, capped at cost` : 'Real off customer price, capped at cost', icon: '🏷️', page: 'settings' },
     {
       label: 'Pending withdrawals',
       value: pendingWithdrawals ? fmtNum(pendingWithdrawals.length) : fmtETB(finance?.pendingWithdrawals),
@@ -182,7 +203,7 @@ export function DashboardPage() {
           </div>
           <div className="db-hero__balance">
             <span>Profit / Discount</span>
-            <b>{fmtPct(profit)} / {fmtPct(discount)}</b>
+            <b>{fmtPct(profit)} / {fmtPct(effectiveDiscount)}</b>
             <small>Real off customer price, capped at cost</small>
           </div>
         </div>
@@ -283,9 +304,9 @@ export function DashboardPage() {
           {pendingWithdrawals && pendingWithdrawals.length > 0 && (
             <>
               <h4 className="db-subhead">Pending withdrawals to pay</h4>
-              {pendingWithdrawals.slice(0, 4).map(w => (
-                <button key={w.id} type="button" className="db-pending" onClick={() => navigate('withdrawals')}>
-                  <span>{w.full_name || w.first_name || w.user_id}<small>{w.bank_name} · {fmtDate(w.created_at)}</small></span>
+              {pendingWithdrawals.slice(0, 4).map((w: any) => (
+                <button key={`${w.user_id ? 'customer' : 'reseller'}-${w.id}`} type="button" className="db-pending" onClick={() => navigate('withdrawals')}>
+                  <span>{w.full_name || w.account_name || w.first_name || w.user_id || 'Reseller withdrawal'}<small>{w.bank_name} · {fmtDate(w.created_at)}</small></span>
                   <b>{fmtETB(w.amount)}</b>
                 </button>
               ))}
