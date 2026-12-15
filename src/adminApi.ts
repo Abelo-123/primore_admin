@@ -237,6 +237,10 @@ export interface AdminSettings {
   reseller_balance?: string;
   total_deposit?: string;
   discount_percent: string;
+  manual_discount_percent?: string | number;
+  discount_source?: string;
+  holiday_active?: boolean;
+  active_holiday?: any;
   effective_discount_percent?: string | number;
   max_discount_percent?: string | number;
   discount_capped?: boolean;
@@ -273,7 +277,7 @@ export async function sendLowBalanceAlertTest(): Promise<{ success: boolean; mes
   return adminFetch('/admin/reseller/low-balance-alert/test', { method: 'POST', body: JSON.stringify({}) });
 }
 
-export async function updateSetting(key: string, value: string): Promise<{ success: boolean }> {
+export async function updateSetting(key: string, value: string): Promise<{ success: boolean; profit_percent?: number; manual_discount_percent?: number; discount_percent?: number; effective_discount_percent?: number; max_discount_percent?: number; discount_capped?: boolean; discount_source?: string }> {
   return adminFetch(`/admin/settings?reseller_id=${encodeURIComponent(RESELLER_ID)}`, {
     method: 'POST',
     body: JSON.stringify({ key, value, reseller_id: RESELLER_ID }),
@@ -288,9 +292,12 @@ export interface ResellerStatus {
   reseller_balance: number;
   total_deposit: number;
   profit_percent?: number;
+  manual_discount_percent?: number;
   discount_percent?: number;
   effective_discount_percent?: number;
   max_discount_percent?: number;
+  discount_capped?: boolean;
+  discount_source?: string;
   discount_label?: string;
   // Legacy internal compatibility only; never show these values in the UI.
   min_rate_multiplier: number;
@@ -721,7 +728,8 @@ export interface AdminWithdrawalRequest {
   bank_name: string;
   account_number: string;
   account_name: string | null;
-  status: 'pending' | 'sent';
+  status: 'pending' | 'sent' | 'declined' | string;
+  raw_status?: string;
   joadmin_request_id: number | null;
   created_at: string;
 }
