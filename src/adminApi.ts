@@ -80,12 +80,15 @@ async function adminFetch<T>(endpoint: string, options?: RequestInit): Promise<T
   }
 }
 
-export async function changeAdminPassword(newPassword: string): Promise<{ success: boolean }> {
-  const result = await adminFetch<{ success: boolean }>('/admin/change-password', {
+export async function changeAdminPassword(
+  currentPassword: string, newPassword: string, confirmPassword: string,
+): Promise<{ success: boolean; message?: string }> {
+  const result = await adminFetch<{ success: boolean; message?: string }>('/admin/change-password', {
     method: 'POST',
-    body: JSON.stringify({ newPassword }),
+    body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
   });
-  // Update the stored token to the new password
+  // Update the stored token so this session keeps working with the
+  // new password. The old password/token stops working on the server.
   setAdminToken(newPassword);
   return result;
 }

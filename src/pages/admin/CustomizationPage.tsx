@@ -534,7 +534,7 @@ export function CustomizationPage() {
       ]),
     ].filter(Boolean);
     if (allColors.some(v => !/^#[0-9a-f]{6}$/i.test(v))) {
-      setError('Colors must be hex colors like #ffd700, or empty to inherit.'); return false;
+      setError('Colors must be hex colors like #2481cc, or empty to inherit.'); return false;
     }
     setError(''); setPublishing(true);
     const snapshot = structuredClone(draft);
@@ -565,7 +565,9 @@ export function CustomizationPage() {
     applyBrandTheme(live.primary, live.secondary, false);
     showToast('info', 'Draft discarded. Live customization restored.');
   };
-  // Reset = back to the first original/default customisation, in the
+  // Reset = back to the standard users app design (same default as the
+  // main users app: blue, white/black, all socials, NEWS and Add Funds
+  // on, Original Panel history), in the
   // builder draft only. Nothing goes live until Confirm Publish;
   // Discard (or Undo) brings the live design back before publishing.
   const resetDefaults = () => {
@@ -583,7 +585,7 @@ export function CustomizationPage() {
       d.c = structuredClone(current.c);
       d.primary = current.primary; d.secondary = current.secondary;
     });
-    showToast('info', 'Reset to original in the builder. Not live yet: Publish to save, Discard to go back.');
+    showToast('info', 'Reset to standard users design in the builder. Not live yet: Publish to save, Discard to go back.');
   };
   // Templates change the draft only (undoable, autosaved locally per
   // reseller). They carry no profit/discount/balance fields at all.
@@ -712,7 +714,7 @@ export function CustomizationPage() {
           </span>
           <button type="button" className="btn btn--secondary btn--sm" disabled={!past.length} onClick={undo} title="Undo">↩ Undo</button>
           <button type="button" className="btn btn--secondary btn--sm" disabled={!future.length} onClick={redo} title="Redo">↪ Redo</button>
-          <button type="button" className="btn btn--secondary btn--sm cz-reset-btn" onClick={() => setConfirmAction('reset')} title="Back to the first original customisation (draft only, Publish to save)">↺ Reset</button>
+          <button type="button" className="btn btn--secondary btn--sm cz-reset-btn" onClick={() => setConfirmAction('reset')} title="Back to the standard users design (draft only, Publish to save)">↺ Reset</button>
           <button type="button" className={`btn btn--secondary btn--sm cz-disabled-btn${showDisabled ? ' cz-disabled-btn--open' : ''}`}
             aria-expanded={showDisabled} aria-controls="cz-disabled-drawer"
             onClick={() => setShowDisabled(v => !v)}
@@ -1164,7 +1166,7 @@ export function CustomizationPage() {
           aria-label={confirmAction === 'publish' ? 'Confirm publish' : confirmAction === 'reset' ? 'Confirm reset' : 'Confirm discard'}
           onClick={() => !publishing && setConfirmAction(null)}>
           <div className="cz-confirm" onClick={e => e.stopPropagation()}>
-            <h3>{confirmAction === 'publish' ? 'Confirm Publish?' : confirmAction === 'reset' ? 'Reset to original?' : 'Discard unsaved changes?'}</h3>
+            <h3>{confirmAction === 'publish' ? 'Confirm Publish?' : confirmAction === 'reset' ? 'Reset to standard design?' : 'Discard unsaved changes?'}</h3>
             {confirmAction === 'publish' ? (
               <>
                 <p>Publish {changeCount} changed section{changeCount === 1 ? '' : 's'} for <strong>{RESELLER_NAME}</strong> ({RESELLER_ID})?
@@ -1177,8 +1179,9 @@ export function CustomizationPage() {
                 )}
               </>
             ) : confirmAction === 'reset' ? (
-              <p>Go back to the first original/default customization in the builder?
-                This replaces your current design in the draft only. Customers keep seeing
+              <p>Go back to the standard users design in the builder? Blue and
+                white/black, all 8 socials, NEWS and Add Funds on, Original
+                Panel history. This replaces your current design in the draft only. Customers keep seeing
                 the live design until you Confirm Publish, and Discard or Undo brings the
                 live design back before you publish.</p>
             ) : (
@@ -1192,7 +1195,7 @@ export function CustomizationPage() {
                   {publishing ? 'Publishing…' : '✓ Yes, Publish live'}
                 </button>
               ) : confirmAction === 'reset' ? (
-                <button type="button" className="btn btn--primary" onClick={resetDefaults}>↺ Yes, Reset to original</button>
+                <button type="button" className="btn btn--primary" onClick={resetDefaults}>↺ Yes, Reset to standard design</button>
               ) : (
                 <button type="button" className="btn btn--primary" onClick={discard}>Yes, Discard</button>
               )}

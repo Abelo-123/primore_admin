@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import {
   changeAdminPassword, getResellerStatus, initResellerDeposit, verifyResellerDeposit,
   getResellerDepositHistory, requestResellerWithdrawal, getResellerWithdrawalHistory,
-  sendResellerWithdrawalSms, sendDirectSmsAlert, testResellerRoute, getAdminToken,
+  sendResellerWithdrawalSms, sendDirectSmsAlert, testResellerRoute,
   type ResellerStatus, type ResellerDeposit, type AdminWithdrawalRequest
 } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
@@ -522,13 +522,12 @@ export function AccountPage() {
     e.preventDefault();
     if (!currentPassword || !newPassword || !confirmPassword) return;
     if (newPassword !== confirmPassword) return showToast('error', 'Passwords do not match');
-    if (newPassword.length < 6) return showToast('error', 'Password must be at least 6 characters');
-    const stored = getAdminToken();
-    if (currentPassword !== stored) return showToast('error', 'Current password is incorrect');
+    if (newPassword.length < 8) return showToast('error', 'New password must be at least 8 characters');
+    if (newPassword === currentPassword) return showToast('error', 'New password must be different from current password');
     setPwLoading(true);
     try {
-      await changeAdminPassword(newPassword);
-      showToast('success', 'Password changed successfully!');
+      await changeAdminPassword(currentPassword, newPassword, confirmPassword);
+      showToast('success', 'Admin password changed. Use the new password next time you log in.');
       setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
     } catch (err: any) {
       showToast('error', err.message || 'Failed to change password');
@@ -693,7 +692,7 @@ export function AccountPage() {
             <div style={{ marginBottom: 16 }}>
               <label style={labelStyle}>New Password</label>
               <div style={{ position: 'relative' }}>
-                <input type={showNew ? 'text' : 'password'} value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="Min. 6 characters" style={{ ...inputStyle, paddingRight: 44 }} autoComplete="new-password" />
+                <input type={showNew ? 'text' : 'password'} value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="At least 8 characters" style={{ ...inputStyle, paddingRight: 44 }} autoComplete="new-password" />
                 <button type="button" onClick={() => setShowNew(!showNew)} style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', fontSize: 16, color: 'rgba(255,255,255,0.4)', padding: 0 }}>
                   {showNew ? '🙈' : '👁️'}
                 </button>

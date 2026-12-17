@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { getAdminToken, getSettings, sendLowBalanceAlertTest, setAdminToken, updateSetting, type AdminSettings } from '../../adminApi';
+import { changeAdminPassword, getSettings, sendLowBalanceAlertTest, updateSetting, type AdminSettings } from '../../adminApi';
 import { RESELLER_ID, RESELLER_NAME, serverResellerMismatch } from '../../reseller';
 import { useAdmin } from '../../AdminApp';
 import { effectiveCustomerDiscountPercent, formatDiscountPercent, maxCustomerDiscountPercent } from '../../pricing';
@@ -60,12 +60,6 @@ export function SettingsPage() {
         ...(saved.discount_capped !== undefined ? { discount_capped: saved.discount_capped } : {}),
         ...(saved.discount_source !== undefined ? { discount_source: saved.discount_source } : {}),
       } : prev);
-      if (key === 'admin_password') {
-        const oldToken = getAdminToken();
-        const parts = oldToken.split(':');
-        const username = parts[0] || 'admin';
-        setAdminToken(`${username}:${value}`);
-      }
     } catch (err: any) {
       showToast('error', err.message);
     } finally {
@@ -269,25 +263,91 @@ export function SettingsPage() {
 
       {/* Security Settings */}
       <div className="settings-card">
-        <h3 className="settings-card__title">🔒 Security & Integrations</h3>
-
-        <SettingRow
-          label="Change Admin Password"
-          description="Change the password used to log in for this Bot Token. Ensure you remember the new password."
-          type="text"
-          value="••••••••"
-          saving={saving === 'admin_password'}
-          onSave={(val) => {
-            if (val.trim() && val !== '••••••••') {
-              save('admin_password', val.trim());
-            }
-          }}
-        />
+        <h3 className="settings-card__title">🔒 Security</h3>
+        <ChangeAdminPasswordForm showToast={showToast} />
       </div>
     </div>
   );
 }
 
+
+
+// Change admin password: current + new + confirm. Server checks the
+// current password and saves only a hash. Nothing is shown in plain text.
+function ChangeAdminPasswordForm({ showToast }: {
+  showToast: (type: 'success' | 'error' | 'info', message: string) => void;
+}) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit() {
+    setError('');
+    if (!current || !next || !confirm) {
+      setError('Enter current password, new password, and confirm new password.');
+      return;
+    }
+    if (next.length < 8) {
+      setError('New password must be at least 8 characters.');
+      return;
+    }
+    if (next !== confirm) {
+      setError('New password and confirm password do not match.');
+      return;
+    }
+    if (next === current) {
+      setError('New password must be different from current password.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const r = await changeAdminPassword(current, next, confirm);
+      setCurrent(''); setNext(''); setConfirm('');
+      showToast('success', r.message || 'Admin password changed. Use the new password next time you log in.');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to change password. Password was not changed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const field = (
+    label: string, value: string, setValue: (v: string) => void,
+    autoComplete: string, placeholder: string,
+  ) => (
+    <label style={{ display: 'block', marginBottom: 12 }}>
+      <span style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>{label}</span>
+      <input
+        className="form-input"
+        type="password"
+        value={value}
+        autoComplete={autoComplete}
+        placeholder={placeholder}
+        onChange={e => setValue(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter') submit(); }}
+        style={{ width: '100%', padding: '10px 12px', fontSize: 14 }}
+      />
+    </label>
+  );
+
+  return (
+    <div>
+      <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.55, marginBottom: 14 }}>
+        Change the password for this admin panel. Enter your current password first.
+        After you change it, the old password will not work. Remember the new password.
+      </p>
+      {field('Current password', current, setCurrent, 'current-password', 'Current password')}
+      {field('New password', next, setNext, 'new-password', 'At least 8 characters')}
+      {field('Confirm new password', confirm, setConfirm, 'new-password', 'Type new password again')}
+      {error && <p style={{ color: '#f87171', fontSize: 13, marginBottom: 12 }}>{error}</p>}
+      <button type="button" className="btn btn--primary" disabled={busy} onClick={submit}>
+        {busy ? 'Changing…' : 'Change admin password'}
+      </button>
+    </div>
+  );
+}
 
 // ─── Setting Row with inline edit ───────────────────────────────
 function SettingRow({ label, description, type, value, displayValue, min, max, step, saving, onSave }: {

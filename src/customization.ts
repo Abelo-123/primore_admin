@@ -20,7 +20,9 @@ export const normalizeNewsMode = (v:any, fb:NewsMode='scrolling'):NewsMode => v=
 export const SHAPE_KINDS = ['circle','hexagon','square','rounded','pill','diamond','squircle','blob','arch'] as const;
 export type ShapeKind = typeof SHAPE_KINDS[number];
 export interface ShapeCustom { social: ShapeKind; header: ShapeKind; tab: ShapeKind; button: ShapeKind; card: ShapeKind }
-export const DEFAULT_SHAPES: ShapeCustom = { social:'circle', header:'circle', tab:'pill', button:'pill', card:'rounded' };
+// Reset default = standard users app design: rounded social cards,
+// circle header, pill tabs/buttons, rounded cards.
+export const DEFAULT_SHAPES: ShapeCustom = { social:'rounded', header:'circle', tab:'pill', button:'pill', card:'rounded' };
 export const HISTORY_TEMPLATES = ['table','original-panel','classic','cards','compact','timeline','chips','grouped','grid','minimal','detailed'] as const;
 export type HistoryTemplate = typeof HISTORY_TEMPLATES[number];
 export function normalizeShapes(raw:any, base:ShapeCustom=DEFAULT_SHAPES):ShapeCustom {
@@ -28,7 +30,7 @@ export function normalizeShapes(raw:any, base:ShapeCustom=DEFAULT_SHAPES):ShapeC
   const r=raw&&typeof raw==='object'?raw:{};
   return {social:pick(r.social,base.social),header:pick(r.header,base.header),tab:pick(r.tab,base.tab),button:pick(r.button,base.button),card:pick(r.card,base.card)};
 }
-export function normalizeHistoryTemplate(raw:any,base:HistoryTemplate='table'):HistoryTemplate {
+export function normalizeHistoryTemplate(raw:any,base:HistoryTemplate='original-panel'):HistoryTemplate {
   return HISTORY_TEMPLATES.includes(raw)?raw:base;
 }
 
@@ -62,22 +64,22 @@ export function normalizeHistoryColors(raw:any, base:HistoryColors=DEFAULT_HISTO
 }
 export function historyColorCssVars(colors:HistoryColors|undefined, primary:string, secondary:string, mode:'dark'|'light'='dark'):Record<string,string> {
   const c=normalizeHistoryColors(colors);
-  const p=histColor(primary)||'#ffd700', s=histColor(secondary)||'#00f5d4';
+  const p=histColor(primary)||'#2481cc', s=histColor(secondary)||'#5b8def';
   // Empty History colours use a calm natural palette, never the dominant
   // brand/page text colour. Brand is only a small filter/search accent.
   // Explicit admin colours below always override these defaults.
   const d = mode==='light' ? {
-    cardBg:'#ffffff', headerBg:'#f3f4f6', headerText:'#374151', rowText:'#111827',
-    mutedText:'#6b7280', orderId:'#0369a1', service:'#111827', qty:'#4b5563',
-    charge:'#15803d', cancelled:'#b91c1c', processing:'#1d4ed8', completed:'#15803d',
-    partial:'#b45309', pending:'#b45309', border:'#e5e7eb', searchBg:'#ffffff',
-    searchText:'#111827', searchBorder:'#d1d5db', link:'#2563eb',
+    cardBg:'#ffffff', headerBg:'#f4f4f6', headerText:'#64748b', rowText:'#0f172a',
+    mutedText:'#64748b', orderId:'#2481cc', service:'#0f172a', qty:'#64748b',
+    charge:'#00a86f', cancelled:'#e53935', processing:'#2481cc', completed:'#00a86f',
+    partial:'#b45309', pending:'#b45309', border:'#e2e8f0', searchBg:'#ffffff',
+    searchText:'#0f172a', searchBorder:'#e2e8f0', link:'#2481cc',
   } : {
-    cardBg:'#111827', headerBg:'#1f2937', headerText:'#d1d5db', rowText:'#f9fafb',
-    mutedText:'#9ca3af', orderId:'#38bdf8', service:'#f9fafb', qty:'#d1d5db',
-    charge:'#4ade80', cancelled:'#f87171', processing:'#60a5fa', completed:'#4ade80',
-    partial:'#fbbf24', pending:'#fbbf24', border:'#374151', searchBg:'#111827',
-    searchText:'#f9fafb', searchBorder:'#4b5563', link:'#93c5fd',
+    cardBg:'#12121a', headerBg:'#181824', headerText:'#94a3b8', rowText:'#f8fafc',
+    mutedText:'#94a3b8', orderId:'#2481cc', service:'#f8fafc', qty:'#94a3b8',
+    charge:'#00d68f', cancelled:'#e53935', processing:'#2481cc', completed:'#00d68f',
+    partial:'#fbbf24', pending:'#fbbf24', border:'#262633', searchBg:'#12121a',
+    searchText:'#f8fafc', searchBorder:'#262633', link:'#2481cc',
   };
   const rgb=(hex:string)=>{const m=/^#([0-9a-f]{6})$/i.exec(hex);return m?[0,2,4].map(i=>parseInt(m[1].slice(i,i+2),16)/255):[0,0,0];};
   const lum=(hex:string)=>{const [r,g,b]=rgb(hex).map(v=>v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4));return .2126*r+.7152*g+.0722*b;};
@@ -451,7 +453,7 @@ export const DEFAULT_CUSTOMIZATION: AppCustomization = {
     { id: 'more', label: 'More', icon: 'menu' },
   ].map(t => ({
     ...t, visible: true, textColor: '', bgColor: '', activeColor: '', iconColor: '',
-    font: 12, height: 64,
+    font: 12, height: 56,
   })),
   news: { mode: 'scrolling', label: 'NEWS', text: '', speed: 18 },
   profileButton: { visible: true, label: '+ ADD FUNDS', action: 'deposit', url: '', icon: 'plus', imageUrl: '' },
@@ -469,7 +471,7 @@ export const DEFAULT_CUSTOMIZATION: AppCustomization = {
   },
   invite: { enabled: true, label: 'Invite Friends', rewardText: '' },
   shapes: { ...DEFAULT_SHAPES },
-  historyTemplate: 'table',
+  historyTemplate: 'original-panel',
   historyColors: { ...DEFAULT_HISTORY_COLORS },
   controls: normalizeControls(null),
   depositPresets: DEFAULT_DEPOSIT_PRESETS.map(p => ({ ...p })),
@@ -731,18 +733,20 @@ export function variantFromCore(c: AppCustomization, primary: string, secondary:
 // Explicit admin colors/dimensions in either variant are preserved.
 function fillVariantDefaults(v: ThemeVariant, mode: ThemeMode): ThemeVariant {
   const light = mode === 'light';
-  const pageBg = light ? '#fff7ed' : '#080d19';
-  const pageText = light ? '#1c1917' : '#ffffff';
-  const cardBg = light ? '#ffffff' : '#101827';
-  const border = light ? '#fed7aa' : '#2a3650';
-  const accent = light ? '#9a3412' : '#ffd700';
-  const icon = light ? '#0f766e' : '#00f5d4';
+  // Standard users palette. Light and Black share the same blue accent,
+  // socials, shapes and layout; only surfaces and text change.
+  const pageBg = light ? '#f4f4f6' : '#181824';
+  const pageText = light ? '#0f172a' : '#f8fafc';
+  const cardBg = light ? '#ffffff' : '#12121a';
+  const border = light ? '#e2e8f0' : '#262633';
+  const accent = '#2481cc';
+  const icon = '#2481cc';
   for (const page of ['order','history','deposit','more'] as PageId[]) {
     const st = v.layout.pageStyles[page];
     if (!st.bg) st.bg = pageBg;
     if (!st.text) st.text = pageText;
     for (const b of v.layout.pages[page]) {
-      if (!b.colors.text) b.colors.text = isLightHex(b.colors.bg || cardBg) ? '#1c1917' : '#ffffff';
+      if (!b.colors.text) b.colors.text = isLightHex(b.colors.bg || cardBg) ? '#0f172a' : '#f8fafc';
       if (!b.colors.bg && !['header','text','spacer','divider'].includes(b.type)) b.colors.bg = cardBg;
       if (!b.colors.border && !['header','text','spacer','divider'].includes(b.type)) b.colors.border = border;
       if (!b.colors.accent) b.colors.accent = accent;
@@ -750,15 +754,15 @@ function fillVariantDefaults(v: ThemeVariant, mode: ThemeMode): ThemeVariant {
     }
   }
   v.socials = v.socials.map(x => ({ ...x,
-    bgColor: x.bgColor || (light ? '#ffffff' : '#101827'),
-    textColor: x.textColor || (isLightHex(x.bgColor || (light ? '#ffffff' : '#101827')) ? '#1c1917' : '#ffffff') }));
+    bgColor: x.bgColor || cardBg,
+    textColor: x.textColor || pageText }));
   v.tabs = v.tabs.map(t => ({ ...t,
-    bgColor: t.bgColor || (light ? '#ffffff' : '#0d1526'),
-    textColor: t.textColor || (isLightHex(t.bgColor || (light ? '#ffffff' : '#0d1526')) ? '#57534e' : '#94a3b8'),
-    activeColor: t.activeColor || (light ? '#9a3412' : '#ffd700'),
-    iconColor: t.iconColor || (light ? '#0f766e' : '#00f5d4') }));
+    bgColor: t.bgColor || cardBg,
+    textColor: t.textColor || (light ? '#64748b' : '#94a3b8'),
+    activeColor: t.activeColor || '#2481cc',
+    iconColor: t.iconColor || (light ? '#64748b' : '#94a3b8') }));
   if (!v.header.name.color) v.header.name.color = pageText;
-  if (!v.header.balance.color) v.header.balance.color = light ? '#57534e' : '#94a3b8';
+  if (!v.header.balance.color) v.header.balance.color = light ? '#64748b' : '#94a3b8';
   if (!v.header.notifications.color) v.header.notifications.color = pageText;
   if (!v.header.notifications.bgColor) v.header.notifications.bgColor = cardBg;
   if (!v.header.search.color) v.header.search.color = icon;
@@ -809,8 +813,10 @@ function surfaceForMode(hex: string, mode: ThemeMode, kind: 'page' | 'card' | 'b
   const light = mode === 'light';
   // Filled defaults map to the exact opposite defaults (round-trip stable).
   const defaults: Record<string, string> = light
-    ? { '#080d19': '#fff7ed', '#101827': '#ffffff', '#0d1526': '#ffffff', '#2a3650': '#fed7aa' }
-    : { '#fff7ed': '#080d19', '#ffffff': '#101827', '#fed7aa': '#2a3650' };
+    ? { '#181824': '#f4f4f6', '#12121a': '#ffffff', '#262633': '#e2e8f0',
+        '#080d19': '#fff7ed', '#101827': '#ffffff', '#0d1526': '#ffffff', '#2a3650': '#fed7aa' }
+    : { '#f4f4f6': '#181824', '#ffffff': '#12121a', '#e2e8f0': '#262633',
+        '#fff7ed': '#080d19', '#fed7aa': '#2a3650' };
   if (defaults[hex.toLowerCase()]) return defaults[hex.toLowerCase()];
   // Already the right polarity: keep the admin surface exactly.
   if (light ? hsl.l >= 0.72 : hsl.l <= 0.32) return hex.toLowerCase();
@@ -823,11 +829,12 @@ function foregroundForMode(hex: string, bg: string, mode: ThemeMode, min = 4.5):
   const hsl = hexToHsl(hex);
   if (!hsl || !hexToHsl(bg)) return hex.toLowerCase();
   const defaults: Record<string, string> = mode === 'light'
-    ? { '#94a3b8': '#57534e', '#ffd700': '#9a3412', '#00f5d4': '#0f766e', '#e2e8f0': '#1c1917' }
-    : { '#57534e': '#94a3b8', '#78716c': '#94a3b8' };
+    ? { '#94a3b8': '#64748b', '#f8fafc': '#0f172a',
+        '#ffd700': '#9a3412', '#00f5d4': '#0f766e' }
+    : { '#64748b': '#94a3b8', '#0f172a': '#f8fafc', '#57534e': '#94a3b8', '#78716c': '#94a3b8' };
   if (defaults[hex.toLowerCase()]) return defaults[hex.toLowerCase()];
   if (contrast(hex, bg) >= min) return hex.toLowerCase();
-  if (hsl.s < 0.08) return mode === 'light' ? '#1c1917' : '#ffffff';
+  if (hsl.s < 0.08) return mode === 'light' ? '#0f172a' : '#f8fafc';
   let l = hsl.l;
   for (let i = 0; i < 40; i++) {
     l += mode === 'light' ? -0.025 : 0.025;
@@ -881,17 +888,17 @@ export function transformVariantForMode(source: any, sourceMode: ThemeMode, targ
     for (const page of ['order', 'history', 'deposit', 'more'] as PageId[]) {
       const st = c.layout.pageStyles[page];
       st.bg = surfaceForMode(st.bg, targetMode, 'page');
-      st.text = foregroundForMode(st.text, st.bg || (targetMode === 'light' ? '#fff7ed' : '#080d19'), targetMode);
+      st.text = foregroundForMode(st.text, st.bg || (targetMode === 'light' ? '#f4f4f6' : '#181824'), targetMode);
       for (const b of c.layout.pages[page]) {
         b.colors.bg = surfaceForMode(b.colors.bg, targetMode, 'card');
         b.colors.border = surfaceForMode(b.colors.border, targetMode, 'border');
-        const bg = b.colors.bg || st.bg || (targetMode === 'light' ? '#ffffff' : '#101827');
+        const bg = b.colors.bg || st.bg || (targetMode === 'light' ? '#ffffff' : '#12121a');
         b.colors.text = foregroundForMode(b.colors.text, bg, targetMode);
         b.colors.accent = foregroundForMode(b.colors.accent, bg, targetMode, 3);
         b.colors.icon = foregroundForMode(b.colors.icon, bg, targetMode, 3);
       }
     }
-    const pageBg = c.layout.pageStyles.order.bg || (targetMode === 'light' ? '#fff7ed' : '#080d19');
+    const pageBg = c.layout.pageStyles.order.bg || (targetMode === 'light' ? '#f4f4f6' : '#181824');
     c.socials = c.socials.map((x: any) => {
       const bg = surfaceForMode(x.bgColor, targetMode, 'card');
       const against = bg || pageBg;
@@ -962,7 +969,7 @@ export function transformVariantForMode(source: any, sourceMode: ThemeMode, targ
 export function recolorVariant(source: AppCustomization, mode: ThemeMode): ThemeVariant {
   const sourceMode: ThemeMode = isLightHex(source.layout.pageStyles.order.bg) ? 'light' : 'dark';
   return transformVariantForMode(source, sourceMode, mode,
-    mode === 'light' ? '#b45309' : '#ffd700', mode === 'light' ? '#0f766e' : '#00f5d4');
+    '#2481cc', '#5b8def');
 }
 
 
@@ -979,9 +986,9 @@ export function normalizeCustomization(input: any): AppCustomization {
   };
   const coreMode: ThemeMode = isLightHex(coreIn.layout.pageStyles.order.bg) ? 'light' : 'dark';
   const coreVariant = variantFromCore(coreIn,
-    coreMode === 'light' ? '#b45309' : '#ffd700', coreMode === 'light' ? '#0f766e' : '#00f5d4');
-  const darkRaw = has(appearanceIn.dark) ? parseVariant(appearanceIn.dark, '#ffd700', '#00f5d4') : null;
-  const lightRaw = has(appearanceIn.light) ? parseVariant(appearanceIn.light, '#b45309', '#0f766e') : null;
+    '#2481cc', '#5b8def');
+  const darkRaw = has(appearanceIn.dark) ? parseVariant(appearanceIn.dark, '#2481cc', '#5b8def') : null;
+  const lightRaw = has(appearanceIn.light) ? parseVariant(appearanceIn.light, '#2481cc', '#5b8def') : null;
   let canonical: ThemeVariant; let canonicalMode: ThemeMode;
   if (darkRaw && lightRaw) {
     const coreStruct = JSON.stringify(canonicalStructure(coreIn));

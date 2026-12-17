@@ -4,8 +4,8 @@
 // var(--accent*) so the whole admin chrome follows the chosen colors.
 import { BRAND_COLORS_KEY, scopedLocalGet, scopedLocalSet } from './reseller';
 
-export const DEFAULT_BRAND_PRIMARY = '#ffd700';
-export const DEFAULT_BRAND_SECONDARY = '#00f5d4';
+export const DEFAULT_BRAND_PRIMARY = '#2481cc';
+export const DEFAULT_BRAND_SECONDARY = '#5b8def';
 
 export function normalizeHex(value: string | undefined | null, fallback: string): string {
   const v = (value || '').trim().toLowerCase();
@@ -32,7 +32,7 @@ function luminance(hex: string): number {
 }
 /** Black or white, whichever reads better on top of `hex`. */
 export function readableTextOn(hex: string): string {
-  return luminance(hex) > 0.32 ? '#080d19' : '#ffffff';
+  return luminance(hex) > 0.32 ? '#0f172a' : '#ffffff';
 }
 /** Lighten a brand color until it is readable as text on the dark admin bg. */
 export function readableOnDark(hex: string): string {
@@ -92,7 +92,7 @@ export function isLightColor(hex: string): boolean {
 }
 /** Keep an intentional color when readable; otherwise blend toward black/white. */
 export function ensureContrast(color: string | undefined | null, bg: string, min = 4.5, fallback?: string): string {
-  const bgHex = normalizeHex(bg, '#080d19');
+  const bgHex = normalizeHex(bg, '#181824');
   let current = rgb(normalizeHex(color || fallback || readableTextOn(bgHex), readableTextOn(bgHex)));
   if (contrastRatio(toHex(current), bgHex) >= min) return toHex(current);
   const target: [number, number, number] = isLightColor(bgHex) ? [0, 0, 0] : [255, 255, 255];
